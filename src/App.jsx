@@ -116,11 +116,12 @@ function cppAdjust(startAge) {
 // a planning approximation, not a Service Canada Statement of Contributions.
 const CPP_YMPE_2026 = 74600;
 const CPP_CONTRIB_START_AGE = 18;
-function estimateCppMonthlyAt65(cppStartAge, highEarningSinceAge, annualEarnings) {
-  const totalMonths = Math.max(0, (cppStartAge - CPP_CONTRIB_START_AGE) * 12);
+function estimateCppMonthlyAt65(cppStartAge, highEarningSinceAge, annualEarnings, retireAge = 65) {
+  const end = Math.min(cppStartAge, Math.max(65, retireAge));
+  const totalMonths = Math.max(0, (end - CPP_CONTRIB_START_AGE) * 12);
   if (totalMonths === 0) return 0;
   const dropoutMonths = Math.round(0.17 * totalMonths);
-  const zeroMonths = Math.max(0, Math.min(totalMonths, (highEarningSinceAge - CPP_CONTRIB_START_AGE) * 12));
+  const zeroMonths = Math.max(0, Math.min(totalMonths, (highEarningSinceAge - CPP_CONTRIB_START_AGE + Math.max(0, end - Math.max(retireAge, highEarningSinceAge))) * 12));
   const droppedZero = Math.min(zeroMonths, dropoutMonths);
   const remainingZero = zeroMonths - droppedZero;
   const countedMonths = totalMonths - dropoutMonths;
@@ -160,11 +161,61 @@ function spouseTax(taxableIncome, age, eligiblePension, fedIdx = 1, bcIdx = 1) {
 // CPP at 65 in today's dollars, either typed in or estimated from earnings
 function effectiveCppAt65(s) {
   return s.cppMode === "earnings"
-    ? estimateCppMonthlyAt65(s.cppStartAge, s.cppHighEarningSinceAge, s.cppAnnualEarnings)
+    ? estimateCppMonthlyAt65(s.cppStartAge, s.cppHighEarningSinceAge, s.salary, s.retireAge)
     : s.cppMonthlyAt65;
 }
 
+// RRSP savings plan. Contributions rise with inflation; withdrawals start at retirement and rise with inflation too.
+const RRSP_LIMIT_2026 = 33810;
+function rrspPlan(s, inflPct, returnPct = s.rrspReturnRate) {
+  const g = inflPct / 100, r = returnPct / 100;
+  const stop = Math.min(s.retireAge, 71);
+  const n = Math.max(0, Math.min(100, stop - s.currentAge));
+  const drawYears = Math.max(1, Math.min(60, s.lifeExpectancy - Math.max(stop, s.currentAge) + 1));
+  let grown = s.rrspBalance, balance = s.rrspBalance, factor = 0, unit = 0;
+  for (let y = 0; y < n; y++) {
+    grown *= 1 + r;
+    balance = balance * (1 + r) + s.rrspMonthlyContribution * 12 * Math.pow(1 + g, y);
+    factor = factor * (1 + r) + Math.pow(1 + g, y);
+  }
+  for (let k = 0; k < drawYears; k++) unit += Math.pow((1 + g) / (1 + r), k);
+  const today = Math.pow(1 + g, n);
+  const needed = s.rrspTargetMonthly * 12 * today * unit;
+  const annualNeeded = factor > 0 ? Math.max(0, needed - grown) / factor : null;
+  const pct = (x) => (s.salary > 0 ? (x / s.salary) * 100 : null);
+  return {
+    n, balance, balanceToday: balance / today, needed, annualNeeded,
+    monthlyIncomeToday: balance / today / unit / 12,
+    currentPct: pct(s.rrspMonthlyContribution * 12),
+    neededPct: annualNeeded === null ? null : pct(annualNeeded),
+    overLimit: annualNeeded > Math.min(RRSP_LIMIT_2026, 0.18 * s.salary),
+  };
+}
+
+function RrspResults({ s, infl }) {
+  const p = rrspPlan(s, infl), low = rrspPlan(s, infl, s.rrspReturnRate - 1);
+  const g = infl / 100, rr = s.rrspReturnRate / 100, left = Math.max(1, 72 - Math.max(s.currentAge, Math.min(s.retireAge, 71)));
+  const first = (rr === 0 ? p.balance / left : (p.balance * rr) / (1 + rr) / (1 - Math.pow(1 + rr, -left))) / 12 / Math.pow(1 + g, p.n);
+  const chosen = s.rrspDesiredMonthly > 0 || s.rrspTargetMonthly > 0;
+  const pc = (v) => (v === null ? "–" : `${v.toFixed(1)}%`);
+  return (
+    <div className="rl-field-wide rl-note" aria-live="polite">
+      Saving now: <strong>{fmt(s.rrspMonthlyContribution)}/mo</strong> ({pc(p.currentPct)} of earnings).<br />
+      Expected at retirement ({p.n} years away): <strong>{fmt(p.balance)}</strong>, or {fmt(p.balanceToday)} in today's dollars. <br />{chosen ? <>Anything left at 71 becomes a RRIF, with minimum withdrawals from age 72.</> : <>No withdrawal chosen, so the plan empties it by age 71: about <strong>{fmt(first)}/mo</strong> at the start (today's dollars), and no RRIF.</>}
+      {s.rrspTargetMonthly > 0 && (p.annualNeeded === null ? <><br />You are at or past retirement age, so there are no saving years left.</> : <>
+        <br />To get {fmt(s.rrspTargetMonthly)}/mo you need {fmt(p.needed)} at retirement: save <strong>{fmt(p.annualNeeded / 12)}/mo ({pc(p.neededPct)} of earnings)</strong> each year.
+        <br />If growth is 1% lower: {fmt(low.annualNeeded / 12)}/mo ({pc(low.neededPct)}).
+        {p.overLimit && <><br />This is above your yearly RRSP limit (18% of earnings, up to {fmt(RRSP_LIMIT_2026)}), unless you have unused room.</>}
+      </>)}
+    </div>
+  );
+}
+
 const defaultSpouse = (name) => ({
+  salary: 65000,
+  retireAge: 65,
+  rrspMonthlyContribution: 0,
+  rrspTargetMonthly: 0,
   name,
   currentAge: 60,
   lifeExpectancy: 95,
@@ -218,8 +269,13 @@ function runProjection(household, s1, s2) {
       // RRSP must become a RRIF by Dec 31 of the year you turn 71; minimums start the next year,
       // using the age you were on Jan 1 of that year.
       const rrifMin = age >= 72 ? rrspStart * rrifFactor(age - 1) : 0;
-      const rrspWithdrawal = Math.min(rrspStart, Math.max(s.rrspDesiredMonthly * 12, rrifMin));
-      const rrspEnd = Math.max(0, (rrspStart - rrspWithdrawal) * (1 + s.rrspReturnRate / 100));
+      const retired = age >= Math.min(s.retireAge, 71);
+      const r = s.rrspReturnRate / 100, left = 72 - age;
+      const emptyBy71 = !s.rrifInstead && !(s.rrspDesiredMonthly > 0) && !(s.rrspTargetMonthly > 0) && left >= 1;
+      const planned = !retired ? 0 : emptyBy71 ? (r === 0 ? rrspStart / left : (rrspStart * r) / (1 + r) / (1 - Math.pow(1 + r, -left))) : s.rrspDesiredMonthly > 0 ? s.rrspDesiredMonthly * 12 : s.rrspTargetMonthly * 12 * idxFactor;
+      const rrspWithdrawal = Math.min(rrspStart, Math.max(planned, rrifMin));
+      const contribution = retired ? 0 : s.rrspMonthlyContribution * 12 * idxFactor;
+      const rrspEnd = Math.max(0, (rrspStart - rrspWithdrawal) * (1 + s.rrspReturnRate / 100) + contribution);
 
       const other = s.otherIncomeMonthly * 12 * idxFactor;
 
@@ -350,7 +406,7 @@ function clearSaved() {
   delete memStore.saved;
   try { window.sessionStorage.removeItem(STORE_KEY); } catch (e) { /* ignore */ }
 }
-const DEFAULT_HOUSEHOLD = { inflationRate: 2.5, indexTax: true, splittingEnabled: true, splitMode: "auto", manualSplitFrac: 0.5, gisEnabled: true, gisIndexRate: 2 };
+const DEFAULT_HOUSEHOLD = { inflationRate: 2.5, indexTax: true, splittingEnabled: true, splitMode: "auto", manualSplitFrac: 0.5, gisEnabled: true, gisIndexRate: 2, spendingTarget: 0 };
 const DEFAULT_S1 = { ...defaultSpouse("Spouse 1"), cppMode: "earnings", cppHighEarningSinceAge: 25, cppAnnualEarnings: 65000 };
 const DEFAULT_S2 = { ...defaultSpouse("Spouse 2"), cppMode: "earnings", cppHighEarningSinceAge: 29, cppAnnualEarnings: 65000 };
 
@@ -364,6 +420,8 @@ const Field = ({ label, unit, value, onChange, step = 1, min = 0, max, hint }) =
         {unit === "$" && <span className="rl-prefix">$</span>}
         <input
           type="number"
+          inputMode="decimal"
+          onFocus={(e) => e.target.select()}
           value={draft !== null ? draft : String(value)}
           step={step}
           min={min}
@@ -383,16 +441,16 @@ const Field = ({ label, unit, value, onChange, step = 1, min = 0, max, hint }) =
   );
 };
 
-const Switch = ({ checked, onChange }) => (
+const Switch = ({ checked, onChange, label }) => (
   <label className="rl-switch">
-    <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+    <input type="checkbox" role="switch" aria-label={label} checked={checked} onChange={(e) => onChange(e.target.checked)} />
     <span className="rl-slider" />
   </label>
 );
 
 // Collapsible section; open state is kept in the parent so it survives page changes
 function Section({ id, title, summary, open, setOpen, level = 1, children }) {
-  const isOpen = open[id] !== false;
+  const isOpen = open[id] ?? (level === 1 || id.endsWith("-about") || id.endsWith("-rrsp"));
   return (
     <div className={`rl-acc rl-acc-${level}`}>
       <button type="button" className="rl-acc-head" aria-expanded={isOpen} onClick={() => setOpen({ ...open, [id]: !isOpen })}>
@@ -408,7 +466,7 @@ function Section({ id, title, summary, open, setOpen, level = 1, children }) {
 const ModeButtons = ({ options, value, onChange }) => (
   <div className="rl-cpp-mode">
     {options.map(([v, label]) => (
-      <button key={v} type="button" className={`rl-mode-btn ${value === v ? "active" : ""}`} onClick={() => onChange(v)}>{label}</button>
+      <button key={v} type="button" className={`rl-mode-btn ${value === v ? "active" : ""}`} aria-pressed={value === v} onClick={() => onChange(v)}>{label}</button>
     ))}
   </div>
 );
@@ -425,7 +483,7 @@ function spouseSummaries(s) {
   };
 }
 
-function SpousePanel({ prefix, spouse, setSpouse, open, setOpen }) {
+function SpousePanel({ prefix, spouse, setSpouse, open, setOpen, infl }) {
   const upd = (k) => (v) => setSpouse({ ...spouse, [k]: v });
   const sm = spouseSummaries(spouse);
   const O = { open, setOpen, level: 2 };
@@ -439,6 +497,8 @@ function SpousePanel({ prefix, spouse, setSpouse, open, setOpen }) {
           </label>
           <Field label="Age today" unit="age" value={spouse.currentAge} onChange={upd("currentAge")} />
           <Field label="Plan to live to" unit="age" value={spouse.lifeExpectancy} onChange={upd("lifeExpectancy")} />
+          <Field label="Retire at age" unit="age" value={spouse.retireAge} onChange={upd("retireAge")} />
+          <Field label="Yearly earnings before tax" unit="$" hint="Used for your CPP estimate and savings rate." value={spouse.salary} onChange={upd("salary")} step={1000} />
         </div>
       </Section>
 
@@ -460,9 +520,8 @@ function SpousePanel({ prefix, spouse, setSpouse, open, setOpen }) {
           ) : (
             <>
               <Field label="Earning this much or more since age" unit="age" value={spouse.cppHighEarningSinceAge} onChange={upd("cppHighEarningSinceAge")} min={18} max={65} />
-              <Field label="Yearly earnings" unit="$" value={spouse.cppAnnualEarnings} onChange={upd("cppAnnualEarnings")} step={1000} />
               <div className="rl-field-wide rl-note">
-                Estimated CPP at 65: <strong>{fmt2(estimateCppMonthlyAt65(65, spouse.cppHighEarningSinceAge, spouse.cppAnnualEarnings))}/mo</strong>. This is a rough guide. Your My Service Canada statement has the real number.
+                Estimated CPP from age {spouse.cppStartAge}: <strong>{fmt(effectiveCppAt65(spouse) * cppAdjust(spouse.cppStartAge))}/mo in today's dollars</strong>. It assumes you earned this much every year since the age above, so it is often high. The average new CPP at 65 is under $900. Use your My Service Canada figure if you can.
               </div>
             </>
           )}
@@ -479,9 +538,12 @@ function SpousePanel({ prefix, spouse, setSpouse, open, setOpen }) {
 
       <Section id={`${prefix}-rrsp`} title="RRSP / RRIF (retirement savings)" summary={sm.rrsp} {...O}>
         <div className="rl-form-grid">
-          <Field label="Balance today" unit="$" value={spouse.rrspBalance} onChange={upd("rrspBalance")} step={1000} />
-          <Field label="Expected yearly growth" unit="%" value={spouse.rrspReturnRate} onChange={upd("rrspReturnRate")} step={0.25} />
-          <Field label="Monthly amount you want to take out" unit="$" value={spouse.rrspDesiredMonthly} onChange={upd("rrspDesiredMonthly")} step={50} />
+          <Field label="Current RRSP balance" unit="$" value={spouse.rrspBalance} onChange={upd("rrspBalance")} step={1000} />
+          <Field label="Monthly contribution now" unit="$" hint="Include any employer match." value={spouse.rrspMonthlyContribution} onChange={upd("rrspMonthlyContribution")} step={50} />
+          <Field label="Expected rate of return" unit="%" value={spouse.rrspReturnRate} onChange={upd("rrspReturnRate")} step={0.25} />
+          <Field label="Monthly RRSP income you want (optional)" unit="$" hint="Before tax, today's dollars." value={spouse.rrspTargetMonthly} onChange={upd("rrspTargetMonthly")} step={100} />
+          <Field label="Fixed monthly withdrawal (optional)" unit="$" value={spouse.rrspDesiredMonthly} onChange={upd("rrspDesiredMonthly")} step={50} />
+          <RrspResults s={spouse} infl={infl} />
           <div className="rl-field-wide rl-note">An RRSP is a savings account for retirement. The year you turn 71 it turns into a RRIF, and the government makes you take out a minimum amount each year. The app handles that for you. Leave the balance at 0 if you have none.</div>
         </div>
       </Section>
@@ -502,6 +564,7 @@ function HouseholdPanel({ household, setHousehold, open, setOpen }) {
     <Section id="hh" title="Household settings" summary={sum} open={open} setOpen={setOpen}>
       <div className="rl-form-grid">
         <Field label="Yearly price increases (inflation)" unit="%" hint="How much prices rise each year. 2.5% is a common guess." value={household.inflationRate} onChange={set("inflationRate")} step={0.1} />
+        <Field label="Monthly spending you want in retirement" unit="$" hint="After tax, both of you, in today's dollars." value={household.spendingTarget} onChange={set("spendingTarget")} step={100} />
         <Field label="Yearly rise in the GIS income limit" unit="%" hint="About 2% is typical." value={household.gisIndexRate} onChange={set("gisIndexRate")} step={0.1} />
       </div>
       <div className="rl-toggle-row">
@@ -509,21 +572,21 @@ function HouseholdPanel({ household, setHousehold, open, setOpen }) {
           <div className="rl-toggle-label">Tax limits rise with prices</div>
           <div className="rl-toggle-desc">Each year the government raises the income levels where tax goes up. BC has paused this for 2027 to 2030.</div>
         </div>
-        <Switch checked={household.indexTax} onChange={set("indexTax")} />
+        <Switch label="Tax limits rise with prices" checked={household.indexTax} onChange={set("indexTax")} />
       </div>
       <div className="rl-toggle-row">
         <div>
           <div className="rl-toggle-label">Pension income splitting</div>
           <div className="rl-toggle-desc">Move part of one person's pension onto the other person's tax return so your family pays less tax in total. The money still goes to the same person.</div>
         </div>
-        <Switch checked={household.splittingEnabled} onChange={set("splittingEnabled")} />
+        <Switch label="Pension income splitting" checked={household.splittingEnabled} onChange={set("splittingEnabled")} />
       </div>
       {household.splittingEnabled && (
         <div className="rl-sub">
           <ModeButtons value={household.splitMode} onChange={set("splitMode")} options={[["auto", "Pick the best split each year"], ["manual", "I'll choose the percent"]]} />
           {household.splitMode === "manual" && (
             <div className="rl-year-picker" style={{ marginTop: 12 }}>
-              <input type="range" min={0} max={0.5} step={0.01} value={household.manualSplitFrac} onChange={(e) => set("manualSplitFrac")(Number(e.target.value))} />
+              <input type="range" aria-label="Percent of pension moved" min={0} max={0.5} step={0.01} value={household.manualSplitFrac} onChange={(e) => set("manualSplitFrac")(Number(e.target.value))} />
               <span className="rl-year-val">{Math.round(household.manualSplitFrac * 100)}% moved</span>
             </div>
           )}
@@ -534,7 +597,7 @@ function HouseholdPanel({ household, setHousehold, open, setOpen }) {
           <div className="rl-toggle-label">Guaranteed Income Supplement (GIS)</div>
           <div className="rl-toggle-desc">GIS is extra tax-free money from the government for seniors with low income. You only get it if your income together is low.</div>
         </div>
-        <Switch checked={household.gisEnabled} onChange={set("gisEnabled")} />
+        <Switch label="Guaranteed Income Supplement" checked={household.gisEnabled} onChange={set("gisEnabled")} />
       </div>
     </Section>
   );
@@ -629,7 +692,7 @@ function buildStrategies(household, s1, s2, rows) {
       title: "Take RRSP money out slowly, not all at once",
       simple: "Every dollar from your RRSP or RRIF is taxed as income. Big withdrawals push you into higher tax brackets. After you turn 71 the government forces you to take a minimum each year, which can push your income up later.",
       numbers: `You have about ${fmt(rrspTotal)} saved. Taking some out each year in your lower-income years can mean less tax overall than leaving it all until later.`,
-      todo: ["Try a monthly amount in the RRSP section and watch your yearly tax on the Year by year page.", "Take less in years when you also get CPP and OAS."],
+      todo: ["Try a monthly amount in the RRSP section and watch your yearly tax in the Year by year section.", "Take less in years when you also get CPP and OAS."],
     });
   }
 
@@ -658,11 +721,12 @@ function buildStrategies(household, s1, s2, rows) {
 
 /* ---------------------------- App ---------------------------- */
 const PAGES = [
-  ["inputs", "Inputs"],
-  ["summary", "Summary"],
-  ["years", "Year by year"],
-  ["strategy", "Tax strategy"],
+  ["inputs", "Your plan"],
+  ["summary", "Results"],
 ];
+
+const KEEP = new Set(["year", "y", "age", "splitFrac", "gisIdx_", "fedIdx", "bcIdx", "splitDir"]);
+const deflate = (o, d) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, KEEP.has(k) ? v : typeof v === "number" ? v / d : v && typeof v === "object" ? deflate(v, d) : v]));
 
 export default function RetirementLedger() {
   const saved = useMemo(() => loadSaved(), []);
@@ -675,6 +739,7 @@ export default function RetirementLedger() {
 
   useEffect(() => { saveSaved({ page, open, household, s1, s2, yearSel }); }, [page, open, household, s1, s2, yearSel]);
   const resetAll = () => {
+    if (!window.confirm("Clear everything you typed?")) return;
     clearSaved();
     setHousehold(DEFAULT_HOUSEHOLD); setS1(DEFAULT_S1); setS2(DEFAULT_S2); setYearSel(-1); setOpen({});
   };
@@ -683,16 +748,19 @@ export default function RetirementLedger() {
   const rows = useMemo(() => runProjection(household, s1, s2), [household, s1, s2]);
   const firstIncome = Math.max(0, rows.findIndex((r) => r.householdGross > 0));
   const yearIdx = Math.min(yearSel < 0 ? firstIncome : yearSel, rows.length - 1);
-  const selected = rows[yearIdx];
+  const [today, setToday] = useState(true);
+  const dollars = (list) => (today ? list.map((x) => deflate(x, Math.pow(1 + household.inflationRate / 100, x.y))) : list);
+  const view = dollars(rows);
+  const selected = view[yearIdx];
 
   const savedThisYear = selected ? Math.max(0, selected.splitTaxSaved + selected.splitOasKept + selected.seniorCreditSaved) : 0;
-  const planSplitTax = sumBy(rows, (r) => r.splitTaxSaved);
-  const planOasKept = sumBy(rows, (r) => r.splitOasKept);
-  const planCredits = sumBy(rows, (r) => r.seniorCreditSaved);
-  const planGis = sumBy(rows, (r) => r.householdGis);
+  const planSplitTax = sumBy(view, (r) => r.splitTaxSaved);
+  const planOasKept = sumBy(view, (r) => r.splitOasKept);
+  const planCredits = sumBy(view, (r) => r.seniorCreditSaved);
+  const planGis = sumBy(view, (r) => r.householdGis);
   const savedSplitPlan = planSplitTax + planOasKept;
   const savedPlan = Math.max(0, savedSplitPlan + planCredits);
-  const potentialPlan = sumBy(rows, (r) => r.potentialSavings);
+  const potentialPlan = sumBy(view, (r) => r.potentialSavings);
   const strategies = useMemo(() => buildStrategies(household, s1, s2, rows), [household, s1, s2, rows]);
 
   const allOpen = (v) => {
@@ -701,13 +769,13 @@ export default function RetirementLedger() {
     setOpen(o);
   };
 
-  const chartData = rows.map((r) => ({
+  const chartData = view.map((r) => ({
     year: r.year,
     "Take-home each month": Math.round(r.householdNetMonthly),
     "Income before tax": Math.round(r.householdGross / 12),
   }));
 
-  const YearPicker = () => (
+  const yearPicker = () => (
     <div className="rl-year-picker">
       <span className="rl-year-label">Year</span>
       <input type="range" aria-label="Choose a year" min={0} max={rows.length - 1} value={yearIdx} onChange={(e) => setYearSel(Number(e.target.value))} />
@@ -715,7 +783,7 @@ export default function RetirementLedger() {
     </div>
   );
 
-  const titles = { inputs: "Your inputs", summary: "Summary", years: "Year by year", strategy: "Tax strategy" };
+  const titles = { inputs: "Your plan", summary: "Results", years: "Year by year", strategy: "Tax strategy" };
 
   return (
     <div className="rl-root">
@@ -745,28 +813,13 @@ export default function RetirementLedger() {
 
       {page === "inputs" && (
         <>
-          <section className="rl-tile light">
-            <div className="rl-tile-inner center">
-              <h1 className="rl-display">Your inputs</h1>
-              <p className="rl-lead">Fill in what you know. Skip anything that does not apply. Your answers stay here until you press Reset or close the app.</p>
-              <div className="rl-cta-row">
-                <button type="button" className="rl-btn-primary" onClick={() => go("summary")}>See my results</button>
-                <button type="button" className="rl-btn-secondary" onClick={() => allOpen(false)}>Fold all sections</button>
-                <button type="button" className="rl-btn-secondary" onClick={() => allOpen(true)}>Open all sections</button>
-              </div>
-              <div className="rl-steps">
-                <div className="rl-step"><span className="rl-step-n">1</span><div><strong>Fill in the boxes</strong><br />Leaving 0 is fine.</div></div>
-                <div className="rl-step"><span className="rl-step-n">2</span><div><strong>See my results</strong><br />Your monthly take-home pay.</div></div>
-                <div className="rl-step"><span className="rl-step-n">3</span><div><strong>Read Tax strategy</strong><br />Simple ideas to pay less tax.</div></div>
-              </div>
-            </div>
-          </section>
+          
           <section className="rl-tile parch">
             <div className="rl-tile-inner">
               <div className="rl-panel"><HouseholdPanel household={household} setHousehold={setHousehold} open={open} setOpen={setOpen} /></div>
               <div className="rl-two">
-                <div className="rl-panel"><SpousePanel prefix="s1" spouse={s1} setSpouse={setS1} open={open} setOpen={setOpen} /></div>
-                <div className="rl-panel"><SpousePanel prefix="s2" spouse={s2} setSpouse={setS2} open={open} setOpen={setOpen} /></div>
+                <div className="rl-panel"><SpousePanel infl={household.inflationRate} prefix="s1" spouse={s1} setSpouse={setS1} open={open} setOpen={setOpen} /></div>
+                <div className="rl-panel"><SpousePanel infl={household.inflationRate} prefix="s2" spouse={s2} setSpouse={setS2} open={open} setOpen={setOpen} /></div>
               </div>
               <div className="rl-cta-row" style={{ marginTop: 40 }}>
                 <button type="button" className="rl-btn-primary" onClick={() => go("summary")}>See my results</button>
@@ -780,10 +833,11 @@ export default function RetirementLedger() {
         <>
           <section className="rl-tile dark">
             <div className="rl-tile-inner center">
-              <YearPicker />
+              {yearPicker()}
               <div className="rl-hero-label">You take home</div>
               <div className="rl-hero-number">{fmt(selected.householdNetMonthly)}<span className="rl-hero-unit"> a month</span></div>
-              <p className="rl-lead on-dark">That is {fmt(selected.householdNetAnnual)} a year after {fmt(selected.householdTax)} in income tax, in {selected.year} dollars.</p>
+              <p className="rl-lead on-dark">That is {fmt(selected.householdNetAnnual)} a year after {fmt(selected.householdTax)} in income tax, {today ? "in today's dollars" : `in ${selected.year} dollars`}.</p>
+              <label className="rl-today"><input type="checkbox" checked={today} onChange={(e) => setToday(e.target.checked)} /> Show all amounts in today's dollars</label>
               <div className="rl-minis">
                 <div className="rl-mini"><div className="rl-mini-label">Income tax</div><div className="rl-mini-value">{fmt(selected.householdTax)}</div></div>
                 <div className="rl-mini"><div className="rl-mini-label">Money saved</div><div className="rl-mini-value sky">{fmt(savedThisYear)}</div></div>
@@ -795,6 +849,19 @@ export default function RetirementLedger() {
 
           <section className="rl-tile light">
             <div className="rl-tile-inner narrow">
+              {household.spendingTarget > 0 && (() => {
+                const row = rows.find((x) => x.s1.age >= s1.retireAge && x.s2.age >= s2.retireAge);
+                if (!row) return null;
+                const have = row.householdNetMonthly / Math.pow(1 + household.inflationRate / 100, row.y);
+                const gap = household.spendingTarget - have;
+                return <div className="rl-callout" style={{ margin: "0 0 32px" }}>Once you are both retired ({row.year}), take-home is about <strong>{fmt(have)}/mo</strong> in today's dollars. {gap > 0 ? <>That is <strong>{fmt(gap)}/mo short</strong> of what you want to spend.</> : "That covers what you want to spend."}</div>;
+              })()}
+              {[s1, s2].some((x) => (x.rrspBalance > 0 || x.rrspMonthlyContribution > 0) && !(x.rrspDesiredMonthly > 0) && !(x.rrspTargetMonthly > 0)) && (() => {
+                const alt = dollars(runProjection(household, { ...s1, rrifInstead: true }, { ...s2, rrifInstead: true }));
+                const cost = (l) => sumBy(l, (x) => x.householdTax + x.householdClawback);
+                const end = alt[alt.length - 1];
+                return <div className="rl-callout" style={{ margin: "0 0 32px" }}>Emptying the RRSP by 71: <strong>{fmt(cost(view))}</strong> in lifetime tax and OAS taken back. Using RRIF minimums instead: <strong>{fmt(cost(alt))}</strong>, with {fmt(end.s1.balances.rrsp + end.s2.balances.rrsp)} still unspent at the end (its tax is not counted). Emptying early is not always cheaper.</div>;
+              })()}
               <h2 className="rl-display-md">Money you save</h2>
               <p className="rl-lead">These are the ways the tax rules keep more money in your pocket.</p>
               <table className="rl-table">
@@ -819,17 +886,17 @@ export default function RetirementLedger() {
           <section className="rl-tile parch">
             <div className="rl-tile-inner">
               <h2 className="rl-display-md center-text">Monthly income over the years</h2>
-              <p className="rl-lead center-text">In the dollars of each year. Take-home is after tax.</p>
+              <p className="rl-lead center-text">{today ? "In today's dollars" : "In the dollars of each year"}. Take-home is after tax.</p>
               <div className="rl-panel rl-block">
                 <ResponsiveContainer width="100%" height={300}>
                   <LineChart data={chartData} margin={{ left: -10, right: 10 }}>
-                    <CartesianGrid stroke="#ebebec" vertical={false} />
-                    <XAxis dataKey="year" tick={{ fontSize: 12, fill: "#64666a" }} />
-                    <YAxis tick={{ fontSize: 12, fill: "#64666a" }} tickFormatter={(v) => `$${Math.round(v / 1000)}k`} />
-                    <Tooltip formatter={(v) => fmt(v)} contentStyle={{ fontSize: 13, borderRadius: 8, border: "1px solid #d8d9da" }} />
+                    <CartesianGrid stroke="#e6eaf2" vertical={false} />
+                    <XAxis dataKey="year" tick={{ fontSize: 12, fill: "#566179" }} />
+                    <YAxis tick={{ fontSize: 12, fill: "#566179" }} tickFormatter={(v) => `$${Math.round(v / 1000)}k`} />
+                    <Tooltip formatter={(v) => fmt(v)} contentStyle={{ fontSize: 13, borderRadius: 8, border: "1px solid #d3dae6" }} />
                     <Legend wrapperStyle={{ fontSize: 13 }} />
-                    <Line type="monotone" dataKey="Income before tax" stroke="#4b99e6" strokeDasharray="4 3" dot={false} strokeWidth={1.5} />
-                    <Line type="monotone" dataKey="Take-home each month" stroke="#008254" dot={false} strokeWidth={3} />
+                    <Line type="monotone" dataKey="Income before tax" stroke="#8a9bb8" strokeDasharray="4 3" dot={false} strokeWidth={1.5} />
+                    <Line type="monotone" dataKey="Take-home each month" stroke="#1d5fd0" dot={false} strokeWidth={3} />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
@@ -866,8 +933,8 @@ export default function RetirementLedger() {
         </>
       )}
 
-      {page === "years" && selected && (
-        <>
+      {page === "summary" && (
+        <details className="rl-more"><summary>Year by year</summary>
           <section className="rl-tile light">
             <div className="rl-tile-inner center">
               <h1 className="rl-display">Year by year</h1>
@@ -881,8 +948,8 @@ export default function RetirementLedger() {
                   <table className="rl-table">
                     <thead><tr><th>Year</th><th>Ages</th><th>Income before tax</th><th>Pension moved</th><th>Income tax</th><th>OAS taken back</th><th>GIS</th><th>Take-home per month</th></tr></thead>
                     <tbody>
-                      {rows.map((r) => (
-                        <tr key={r.year} className={r.y === yearIdx ? "rl-row-sel" : "rl-row"} onClick={() => setYearSel(r.y)}>
+                      {view.map((r) => (
+                        <tr key={r.year} className={r.y === yearIdx ? "rl-row-sel" : "rl-row"} onClick={() => setYearSel(r.y)} tabIndex={0} aria-selected={r.y === yearIdx} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setYearSel(r.y); } }}>
                           <td>{r.year}</td>
                           <td>{r.s1.alive ? r.s1.age : "–"} / {r.s2.alive ? r.s2.age : "–"}</td>
                           <td>{fmt(r.householdGross)}</td>
@@ -902,7 +969,7 @@ export default function RetirementLedger() {
           <section className="rl-tile light">
             <div className="rl-tile-inner narrow">
               <h2 className="rl-display-md">OAS and GIS in {selected.year}</h2>
-              <YearPicker />
+              {yearPicker()}
               <p className="rl-lead">OAS is a monthly pension for nearly everyone 65 and over. It is taxable. If one person's income is high, the government takes back part of it. This is called the OAS recovery tax. GIS is extra tax-free money for people on OAS with low income. It looks at both of your incomes together and does not count OAS itself.</p>
               <table className="rl-table">
                 <thead><tr><th></th><th>{s1.name}</th><th>{s2.name}</th></tr></thead>
@@ -919,11 +986,11 @@ export default function RetirementLedger() {
               <p className="rl-desc">In real life the OAS recovery tax is based on your income from the year before. It is taken out of your monthly OAS payments from July to the following June. This app shows it in the same year as the income, to keep things simple.</p>
             </div>
           </section>
-        </>
+        </details>
       )}
 
-      {page === "strategy" && (
-        <>
+      {page === "summary" && (
+        <details className="rl-more"><summary>Tax strategy</summary>
           <section className="rl-tile dark">
             <div className="rl-tile-inner center">
               <h1 className="rl-display on-dark">Tax strategy</h1>
@@ -949,7 +1016,7 @@ export default function RetirementLedger() {
               <p className="rl-fine center-text">These are general ideas, not personal tax advice. Talk to an accountant before acting on them.</p>
             </div>
           </section>
-        </>
+        </details>
       )}
 
       <footer className="rl-footer">
@@ -965,15 +1032,15 @@ export default function RetirementLedger() {
 const CSS = `
 @import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700&display=swap');
 .rl-root {
-  --green: #008254; --deep: #006642; --forest: #00482f; --lime: #e8fdac; --lime-hero: #9ae600;
-  --mint50: #effcf8; --mint100: #e3faf2; --mint200: #b7ecda; --soft: #f7f7f7;
-  --hair: #ebebec; --hair2: #d8d9da; --ink: #000; --body: #3d4045; --muted: #64666a; --link: #005fb9; --info: #4b99e6; --red: #de2828;
+  --brand: #1d5fd0; --deep: #174da8; --navy: #0f2a52; --pale: #e8f0fd; 
+  --tint50: #f5f8fe; --tint100: #edf3fd; --tint200: #cfdcf3; --soft: #f5f7fa;
+  --hair: #e6eaf2; --hair2: #d3dae6; --ink: #111a2b; --body: #37425a; --muted: #566179; --link: #1d5fd0; --info: #5b84c4; --red: #c22f2f;
   font-family: "Gotham", "Montserrat", system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 16px; font-weight: 400; line-height: 1.55; color: var(--body); background: #fff;
   font-variant-numeric: tabular-nums; min-height: 100%; overflow-x: hidden;
 }
 .rl-root * { box-sizing: border-box; }
-.rl-root strong { font-weight: 700; color: var(--ink); }
+.rl-root strong { font-weight: 600; color: var(--ink); }
 .rl-root button { font-family: inherit; }
 .rl-root button:focus-visible, .rl-root input:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .rl-root * { transition: none !important; } }
@@ -981,17 +1048,17 @@ const CSS = `
 /* top bar: white, green wordmark, green underline on the current page */
 .rl-nav { background: #fff; border-bottom: 1px solid var(--hair2); position: sticky; top: 0; z-index: 30; }
 .rl-nav-inner { max-width: 1240px; margin: 0 auto; height: 60px; padding: 0 20px; display: flex; align-items: center; gap: 24px; }
-.rl-brand { color: var(--green); font-size: 20px; font-weight: 700; white-space: nowrap; }
+.rl-brand { color: var(--brand); font-size: 20px; font-weight: 600; white-space: nowrap; }
 .rl-nav-links { display: flex; gap: 4px; flex: 1; overflow-x: auto; }
-.rl-nav-link { font-size: 14px; font-weight: 700; color: var(--ink); background: none; border: none; border-bottom: 3px solid transparent; cursor: pointer; padding: 0 14px; min-height: 60px; white-space: nowrap; }
-.rl-nav-link:hover { color: var(--green); }
-.rl-nav-link.active { color: var(--green); border-bottom-color: var(--green); }
-.rl-nav-reset { font-size: 14px; font-weight: 700; color: var(--green); background: #fff; border: 1px solid var(--hair2); border-radius: 8px; padding: 10px 16px; min-height: 44px; cursor: pointer; }
+.rl-nav-link { font-size: 14px; font-weight: 600; color: var(--ink); background: none; border: none; border-bottom: 3px solid transparent; cursor: pointer; padding: 0 14px; min-height: 60px; white-space: nowrap; }
+.rl-nav-link:hover { color: var(--brand); }
+.rl-nav-link.active { color: var(--brand); border-bottom-color: var(--brand); }
+.rl-nav-reset { font-size: 14px; font-weight: 600; color: var(--brand); background: #fff; border: 1px solid var(--hair2); border-radius: 8px; padding: 10px 16px; min-height: 44px; cursor: pointer; }
 
 /* mint live bar */
-.rl-subnav { position: sticky; top: 60px; z-index: 29; background: var(--mint100); border-bottom: 1px solid var(--mint200); }
+.rl-subnav { position: sticky; top: 60px; z-index: 29; background: var(--tint100); border-bottom: 1px solid var(--tint200); }
 .rl-subnav-inner { max-width: 1240px; margin: 0 auto; min-height: 48px; padding: 6px 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.rl-subnav-title { font-size: 16px; font-weight: 700; color: var(--forest); }
+.rl-subnav-title { font-size: 16px; font-weight: 600; color: var(--navy); }
 .rl-subnav-live { display: flex; gap: 24px; font-size: 14px; color: var(--body); }
 @media (max-width: 640px) { .rl-hide-sm { display: none; } }
 
@@ -1000,33 +1067,33 @@ const CSS = `
 @media (max-width: 640px) { .rl-tile { padding: 40px 0; } }
 .rl-tile.light { background: #fff; }
 .rl-tile.parch { background: var(--soft); }
-.rl-tile.dark { background: var(--green); color: #fff; }
+.rl-tile.dark { background: var(--brand); color: #fff; }
 .rl-tile-inner { max-width: 1240px; margin: 0 auto; padding: 0 20px; }
 .rl-tile-inner.narrow { max-width: 860px; }
 .rl-tile-inner.center, .center-text { text-align: center; }
 .rl-tile-inner.center .rl-lead { margin-left: auto; margin-right: auto; }
 
-.rl-display { font-size: 48px; font-weight: 700; line-height: 1.15; margin: 0 0 16px; color: var(--ink); }
+.rl-display { font-size: 48px; font-weight: 600; line-height: 1.15; margin: 0 0 16px; color: var(--ink); }
 .rl-display.on-dark { color: #fff; }
-.rl-display-md { font-size: 32px; font-weight: 700; line-height: 1.2; margin: 0 0 12px; color: var(--ink); }
+.rl-display-md { font-size: 32px; font-weight: 600; line-height: 1.2; margin: 0 0 12px; color: var(--ink); }
 @media (max-width: 640px) { .rl-display { font-size: 32px; } .rl-display-md { font-size: 26px; } }
-.rl-tagline { font-size: 20px; font-weight: 700; line-height: 1.3; margin: 0 0 12px; color: var(--ink); }
+.rl-tagline { font-size: 20px; font-weight: 600; line-height: 1.3; margin: 0 0 12px; color: var(--ink); }
 .rl-lead { font-size: 18px; line-height: 1.5; color: var(--body); max-width: 720px; margin: 0 0 24px; }
 .rl-lead.on-dark { color: #fff; }
 .rl-desc { font-size: 14px; line-height: 1.5; color: var(--body); margin: 0 0 12px; }
 
 .rl-cta-row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
-.rl-btn-primary { font-size: 14px; font-weight: 700; color: #fff; background: var(--green); border: none; border-radius: 2px; padding: 16px 28px; min-height: 48px; cursor: pointer; }
+.rl-btn-primary { font-size: 14px; font-weight: 600; color: #fff; background: var(--brand); border: none; border-radius: 2px; padding: 16px 28px; min-height: 48px; cursor: pointer; }
 .rl-btn-primary:hover { background: var(--deep); }
-.rl-btn-secondary { font-size: 14px; font-weight: 700; color: var(--green); background: #fff; border: 1px solid var(--hair2); border-radius: 8px; padding: 14px 20px; min-height: 48px; cursor: pointer; }
-.rl-btn-secondary:hover { background: var(--mint50); }
+.rl-btn-secondary { font-size: 14px; font-weight: 600; color: var(--brand); background: #fff; border: 1px solid var(--hair2); border-radius: 8px; padding: 14px 20px; min-height: 48px; cursor: pointer; }
+.rl-btn-secondary:hover { background: var(--tint50); }
 
 /* steps */
 .rl-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 40px; text-align: left; }
 @media (max-width: 760px) { .rl-steps { grid-template-columns: 1fr; } }
-.rl-step { display: flex; gap: 14px; background: var(--mint50); border: 1px solid var(--mint200); border-radius: 16px; padding: 18px 20px; font-size: 14px; line-height: 1.45; color: var(--body); }
+.rl-step { display: flex; gap: 14px; background: var(--tint50); border: 1px solid var(--tint200); border-radius: 16px; padding: 18px 20px; font-size: 14px; line-height: 1.45; color: var(--body); }
 .rl-step strong { font-size: 16px; }
-.rl-step-n { width: 34px; height: 34px; border-radius: 9999px; background: var(--green); color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.rl-step-n { width: 34px; height: 34px; border-radius: 9999px; background: var(--brand); color: #fff; font-weight: 600; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 
 /* panels and accordions */
 .rl-panel { background: #fff; border: 1px solid var(--hair2); border-radius: 8px; overflow: hidden; text-align: left; }
@@ -1034,100 +1101,149 @@ const CSS = `
 .rl-two { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 24px; align-items: start; }
 @media (max-width: 900px) { .rl-two { grid-template-columns: 1fr; } }
 .rl-acc-head { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; color: var(--ink); background: none; border: none; cursor: pointer; padding: 14px 24px; min-height: 52px; }
-.rl-acc-head:hover { background: var(--mint50); }
-.rl-acc-1 > .rl-acc-head { padding: 20px 24px; background: var(--mint50); }
-.rl-acc-1 > .rl-acc-head .rl-acc-title { font-size: 20px; font-weight: 700; }
+.rl-acc-head:hover { background: var(--tint50); }
+.rl-acc-1 > .rl-acc-head { padding: 20px 24px; background: var(--tint50); }
+.rl-acc-1 > .rl-acc-head .rl-acc-title { font-size: 20px; font-weight: 600; }
 .rl-acc-2 { border-top: 1px solid var(--hair); }
-.rl-acc-2 > .rl-acc-head .rl-acc-title { font-size: 16px; font-weight: 700; }
+.rl-acc-2 > .rl-acc-head .rl-acc-title { font-size: 16px; font-weight: 600; }
 .rl-acc-title { flex-shrink: 0; }
 .rl-acc-summary { flex: 1; text-align: right; font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rl-acc-head .rl-chev:last-child { margin-left: auto; }
 .rl-acc-summary + .rl-chev { margin-left: 0; }
-.rl-chev { width: 8px; height: 8px; border-right: 3px solid var(--green); border-bottom: 3px solid var(--green); transform: rotate(45deg); margin: 0 4px 3px 4px; transition: transform .2s; flex-shrink: 0; }
+.rl-chev { width: 8px; height: 8px; border-right: 3px solid var(--brand); border-bottom: 3px solid var(--brand); transform: rotate(45deg); margin: 0 4px 3px 4px; transition: transform .2s; flex-shrink: 0; }
 .rl-chev.up { transform: rotate(225deg); margin-top: 6px; }
 .rl-acc-body { padding-bottom: 8px; }
-.rl-acc-1 > .rl-acc-body { border-top: 1px solid var(--mint200); }
+.rl-acc-1 > .rl-acc-body { border-top: 1px solid var(--tint200); }
 
 /* form */
 .rl-form-grid { padding: 8px 24px 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 @media (max-width: 560px) { .rl-form-grid { grid-template-columns: 1fr; } }
 .rl-field { display: flex; flex-direction: column; gap: 6px; }
 .rl-field-wide { grid-column: 1 / -1; }
-.rl-field-label { font-size: 14px; font-weight: 700; color: var(--ink); }
+.rl-field-label { font-size: 14px; font-weight: 600; color: var(--ink); }
 .rl-hint { font-size: 12px; color: var(--muted); line-height: 1.4; }
 .rl-field-input { display: flex; align-items: center; border: 1px solid var(--hair2); border-radius: 2px; background: #fff; padding: 0 14px; height: 48px; }
-.rl-field-input:focus-within { border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
+.rl-field-input:focus-within { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
 .rl-field-input input { border: none; background: none; outline: none; width: 100%; height: 100%; font-family: inherit; font-size: 16px; font-weight: 600; color: var(--ink); }
 .rl-field-input input:focus-visible { outline: none; }
 .rl-prefix, .rl-suffix { color: var(--muted); font-size: 14px; }
-.rl-note { font-size: 14px; color: var(--body); line-height: 1.5; background: var(--lime); border-radius: 8px; padding: 12px 16px; }
+.rl-note { font-size: 14px; color: var(--body); line-height: 1.5; background: var(--pale); border-radius: 8px; padding: 12px 16px; }
 .rl-cpp-mode { display: flex; gap: 8px; flex-wrap: wrap; }
-.rl-mode-btn { font-size: 14px; font-weight: 700; padding: 10px 18px; min-height: 44px; border-radius: 8px; border: 1px solid var(--hair2); background: #fff; color: var(--green); cursor: pointer; }
-.rl-mode-btn.active { background: var(--green); color: #fff; border-color: var(--green); }
+.rl-mode-btn { font-size: 14px; font-weight: 600; padding: 10px 18px; min-height: 44px; border-radius: 8px; border: 1px solid var(--hair2); background: #fff; color: var(--brand); cursor: pointer; }
+.rl-mode-btn.active { background: var(--brand); color: #fff; border-color: var(--brand); }
 .rl-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px; border-top: 1px solid var(--hair); }
-.rl-toggle-label { font-size: 16px; font-weight: 700; color: var(--ink); }
+.rl-toggle-label { font-size: 16px; font-weight: 600; color: var(--ink); }
 .rl-toggle-desc { font-size: 14px; color: var(--muted); margin-top: 2px; line-height: 1.45; max-width: 560px; }
 .rl-sub { padding: 0 24px 16px; }
 .rl-switch { position: relative; width: 52px; height: 30px; flex-shrink: 0; }
 .rl-switch input { opacity: 0; width: 100%; height: 100%; position: absolute; inset: 0; margin: 0; cursor: pointer; z-index: 1; }
 .rl-slider { position: absolute; inset: 0; background: var(--hair2); border-radius: 9999px; transition: .2s; }
 .rl-slider:before { content: ""; position: absolute; width: 24px; height: 24px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .2s; }
-input:checked + .rl-slider { background: var(--green); }
+input:checked + .rl-slider { background: var(--brand); }
 input:checked + .rl-slider:before { transform: translateX(22px); }
 input:focus-visible + .rl-slider { outline: 2px solid var(--link); outline-offset: 2px; }
-input[type=range] { accent-color: #008254; }
-.rl-tile.dark input[type=range] { accent-color: #e8fdac; }
+input[type=range] { accent-color: #1d5fd0; }
+.rl-tile.dark input[type=range] { accent-color: #cfe0ff; }
 .rl-year-picker { display: flex; align-items: center; gap: 12px; margin: 0 auto 28px; max-width: 640px; }
 .rl-year-picker input[type=range] { flex: 1; min-height: 44px; }
-.rl-year-label { font-size: 14px; font-weight: 700; }
+.rl-year-label { font-size: 14px; font-weight: 600; }
 .rl-year-val { font-size: 14px; font-weight: 600; min-width: 150px; text-align: right; }
 .rl-tile.dark .rl-year-val, .rl-tile.dark .rl-year-label { color: #fff; }
 .rl-tile-inner.narrow .rl-year-picker { margin-left: 0; max-width: none; }
 
 /* summary hero */
-.rl-hero-label { font-size: 18px; font-weight: 700; color: var(--lime); }
-.rl-hero-number { font-size: 76px; font-weight: 700; line-height: 1.05; margin: 8px 0 12px; color: #fff; }
-.rl-hero-number.sky { color: var(--lime); }
+.rl-hero-label { font-size: 18px; font-weight: 600; color: var(--pale); }
+.rl-hero-number { font-size: 76px; font-weight: 600; line-height: 1.05; margin: 8px 0 12px; color: #fff; }
+.rl-hero-number.sky { color: var(--pale); }
 .rl-hero-unit { font-size: 26px; font-weight: 400; color: #fff; }
 @media (max-width: 640px) { .rl-hero-number { font-size: 48px; } .rl-hero-unit { font-size: 18px; } }
 .rl-minis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin: 40px auto 0; max-width: 960px; }
 @media (max-width: 760px) { .rl-minis { grid-template-columns: repeat(2, 1fr); } }
 .rl-mini { background: var(--deep); border-radius: 8px; padding: 18px 16px; text-align: left; }
 .rl-mini-label { font-size: 13px; color: #fff; margin-bottom: 4px; opacity: .9; }
-.rl-mini-value { font-size: 26px; font-weight: 700; line-height: 1.2; color: #fff; }
-.rl-mini-value.sky { color: var(--lime); }
+.rl-mini-value { font-size: 26px; font-weight: 600; line-height: 1.2; color: #fff; }
+.rl-mini-value.sky { color: var(--pale); }
 
 /* tables */
 .rl-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.rl-table th { text-align: right; font-weight: 700; font-size: 12px; color: var(--body); padding: 10px 12px; border-bottom: 1px solid var(--hair2); }
+.rl-table th { text-align: right; font-weight: 600; font-size: 12px; color: var(--body); padding: 10px 12px; border-bottom: 1px solid var(--hair2); }
 .rl-table th:first-child, .rl-table td:first-child { text-align: left; }
 .rl-table td { text-align: right; padding: 12px; border-bottom: 1px solid var(--hair); font-weight: 600; }
 .rl-table td:first-child { font-weight: 400; }
-.rl-table tr.rl-total td { font-weight: 700; color: var(--ink); background: var(--lime); border-bottom: none; }
+.rl-table tr.rl-total td { font-weight: 600; color: var(--ink); background: var(--pale); border-bottom: none; }
 .rl-row { cursor: pointer; }
-.rl-row:hover td { background: var(--mint50); }
-.rl-row-sel td { background: var(--mint100); cursor: pointer; }
+.rl-row:hover td { background: var(--tint50); }
+.rl-row-sel td { background: var(--tint100); cursor: pointer; }
 .rl-scroll { max-height: 560px; overflow: auto; border: 1px solid var(--hair2); border-radius: 8px; }
 .rl-scroll .rl-table th { position: sticky; top: 0; background: #fff; }
-.rl-flag { color: var(--red); font-weight: 700; }
-.rl-split { color: var(--green); font-weight: 700; }
-.rl-callout { background: var(--lime); border-radius: 8px; padding: 16px 20px; margin-top: 24px; font-size: 16px; color: var(--ink); }
+.rl-flag { color: var(--red); font-weight: 600; }
+.rl-split { color: var(--brand); font-weight: 600; }
+.rl-callout { background: var(--pale); border-radius: 8px; padding: 16px 20px; margin-top: 24px; font-size: 16px; color: var(--ink); }
 
 /* strategy cards, coloured by tone */
 .rl-cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 24px; }
 @media (max-width: 900px) { .rl-cards { grid-template-columns: 1fr; } }
 .rl-card { background: #fff; border: 1px solid var(--hair2); border-top: 6px solid var(--link); border-radius: 8px; padding: 24px 28px 28px; }
-.rl-card.tone-good { border-top-color: var(--green); background: var(--mint50); }
+.rl-card.tone-good { border-top-color: var(--brand); background: var(--tint50); }
 .rl-card.tone-look { border-top-color: var(--info); }
 .rl-card.tone-heads { border-top-color: var(--red); }
-.rl-card-tag { font-size: 13px; font-weight: 700; margin-bottom: 6px; }
-.rl-card-tag.tone-good { color: var(--green); }
+.rl-card-tag { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.rl-card-tag.tone-good { color: var(--brand); }
 .rl-card-tag.tone-look { color: var(--link); }
 .rl-card-tag.tone-heads { color: var(--red); }
-.rl-card-title { font-size: 22px; font-weight: 700; line-height: 1.3; margin: 0 0 12px; color: var(--ink); }
+.rl-card-title { font-size: 22px; font-weight: 600; line-height: 1.3; margin: 0 0 12px; color: var(--ink); }
 .rl-card-simple { margin: 0 0 14px; font-size: 16px; line-height: 1.55; }
-.rl-card-numbers { margin: 0 0 14px; font-size: 16px; font-weight: 700; color: var(--ink); line-height: 1.4; background: var(--lime); border-radius: 8px; padding: 12px 16px; }
+.rl-card-numbers { margin: 0 0 14px; font-size: 16px; font-weight: 600; color: var(--ink); line-height: 1.4; background: var(--pale); border-radius: 8px; padding: 12px 16px; }
 .rl-card-todo { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.65; }
 .rl-fine { font-size: 12px; color: var(--muted); margin: 32px 0 0; }
-.rl-footer { background: var(--forest); padding: 40px 0 56px; font-size: 13px; color: #fff; line-height: 1.5; text-align: center; }
+.rl-acc-title { flex-shrink: 1; min-width: 0; }
+.rl-acc-summary { min-width: 0; }
+@media (max-width: 760px) {
+  .rl-nav-inner { height: 52px; padding: 0 16px; justify-content: space-between; gap: 12px; }
+  .rl-brand { font-size: 17px; overflow: hidden; text-overflow: ellipsis; }
+  .rl-nav-links { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; gap: 0; background: #fff; border-top: 1px solid var(--hair2); padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .rl-nav-link { flex: 1; min-height: 56px; padding: 0 4px; font-size: 13px; white-space: normal; border-bottom: none; border-top: 3px solid transparent; }
+  .rl-nav-link.active { border-top-color: var(--brand); }
+  .rl-subnav { top: 52px; }
+  .rl-subnav-inner { padding: 6px 16px; }
+  .rl-tile { padding: 24px 0; }
+  .rl-tile-inner { padding: 0 12px; }
+  .rl-steps { display: none; }
+  .rl-cta-row button { flex: 1 1 140px; }
+  .rl-cta-row .rl-btn-primary { flex-basis: 100%; }
+  .rl-acc-head, .rl-acc-1 > .rl-acc-head { padding: 14px 16px; flex-wrap: wrap; row-gap: 2px; }
+  .rl-acc-title { flex: 1; }
+  .rl-acc-summary { order: 3; flex-basis: 100%; text-align: left; white-space: normal; }
+  .rl-acc-summary + .rl-chev { margin-left: auto; }
+  .rl-form-grid, .rl-toggle-row { padding-left: 16px; padding-right: 16px; }
+  .rl-block { padding: 16px 12px; }
+  .rl-card { padding: 20px 16px; }
+  .rl-year-picker { flex-wrap: wrap; row-gap: 0; }
+  .rl-year-val { flex-basis: 100%; text-align: center; }
+  .rl-table td, .rl-table th { padding-left: 8px; padding-right: 8px; }
+  .rl-scroll { max-height: 70vh; }
+  .rl-scroll td, .rl-scroll th { white-space: nowrap; }
+  .rl-footer { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+}
+.rl-scroll td:first-child { position: sticky; left: 0; background: #fff; }
+.rl-scroll th:first-child { left: 0; z-index: 2; }
+.rl-scroll .rl-row-sel td:first-child { background: var(--tint100); }
+.rl-footer { background: var(--navy); padding: 40px 0 56px; font-size: 13px; color: #fff; line-height: 1.5; text-align: center; }
+/* blue theme: quiet surfaces, one strong band for take-home pay */
+.rl-tile.dark { background: var(--navy); }
+.rl-mini { background: #1b3b6d; }
+.rl-hero-label, .rl-hero-number.sky, .rl-mini-value.sky { color: #a9c7ff; }
+.rl-card, .rl-card.tone-good, .rl-card.tone-look, .rl-card.tone-heads { border-top: 1px solid var(--hair2); background: #fff; }
+.rl-card-numbers { font-weight: 400; }
+.rl-btn-primary, .rl-btn-secondary, .rl-field-input { border-radius: 8px; }
+.rl-panel, .rl-card, .rl-step { border-radius: 12px; }
+.rl-switch { height: 44px; }
+.rl-slider { top: 7px; bottom: 7px; }
+.rl-hint { font-size: 13px; }
+.rl-row:focus-visible td { background: var(--tint100); }
+.rl-row:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+.rl-more { border-top: 1px solid var(--hair2); }
+.rl-more > summary { cursor: pointer; font-size: 20px; font-weight: 600; color: var(--ink); max-width: 1240px; margin: 0 auto; padding: 18px 20px; }
+.rl-more .rl-tile { padding: 24px 0; }
+.rl-today { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; font-size: 14px; }
 `;
