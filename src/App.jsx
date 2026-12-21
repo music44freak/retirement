@@ -185,7 +185,7 @@ const defaultSpouse = (name) => ({
 });
 
 function runProjection(household, s1, s2) {
-  const years = Math.max(s1.lifeExpectancy - s1.currentAge, s2.lifeExpectancy - s2.currentAge) + 1;
+  const years = Math.min(121, Math.max(s1.lifeExpectancy - s1.currentAge, s2.lifeExpectancy - s2.currentAge) + 1);
   const infl = household.inflationRate / 100;
   let bal1 = { rrsp: s1.rrspBalance };
   let bal2 = { rrsp: s2.rrspBalance };
