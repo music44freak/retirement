@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from "react";
+import { pensionInYear, tfsaYear } from "./calc/retirement.js";
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
 } from "recharts";
@@ -222,6 +223,12 @@ const defaultSpouse = (name) => ({
   dbPensionMonthly: 0,
   dbPensionStartAge: 65,
   dbIndexRate: 0,
+  dbPreRate: 2.5,
+  dbBasis: "today",
+  tfsaBalance: 0,
+  tfsaAnnualContribution: 0,
+  tfsaReturnRate: 5,
+  tfsaDesiredMonthly: 0,
   cppMode: "manual", // "manual" | "earnings"
   cppMonthlyAt65: 1200,
   cppHighEarningSinceAge: 25,
@@ -238,8 +245,8 @@ const defaultSpouse = (name) => ({
 function runProjection(household, s1, s2) {
   const years = Math.min(121, Math.max(s1.lifeExpectancy - s1.currentAge, s2.lifeExpectancy - s2.currentAge) + 1);
   const infl = household.inflationRate / 100;
-  let bal1 = { rrsp: s1.rrspBalance };
-  let bal2 = { rrsp: s2.rrspBalance };
+  let bal1 = { rrsp: s1.rrspBalance, tfsa: s1.tfsaBalance ?? 0 };
+  let bal2 = { rrsp: s2.rrspBalance, tfsa: s2.tfsaBalance ?? 0 };
   const rows = [];
 
   for (let y = 0; y < years; y++) {
@@ -254,7 +261,7 @@ function runProjection(household, s1, s2) {
       const alive = age <= s.lifeExpectancy;
       if (!alive) return { age, alive, gross: {}, rrsp: 0, eligiblePension: 0, taxableIncome: 0, balances: bal };
 
-      const dbPension = age >= s.dbPensionStartAge ? s.dbPensionMonthly * 12 * Math.pow(1 + s.dbIndexRate / 100, y) : 0;
+      const dbPension = pensionInYear(s, y);
 
       const cppMonthlyAt65Effective = effectiveCppAt65(s);
       const cppBase = cppMonthlyAt65Effective * 12 * cppAdjust(s.cppStartAge);
@@ -277,6 +284,20 @@ function runProjection(household, s1, s2) {
       const contribution = retired ? 0 : s.rrspMonthlyContribution * 12 * idxFactor;
       const rrspEnd = Math.max(0, (rrspStart - rrspWithdrawal) * (1 + s.rrspReturnRate / 100) + contribution);
 
+      // TFSA is a separate, tax-free asset. Contributions stop at retirement;
+      // optional withdrawals are cash flow only and never enter taxable income.
+      const tfsaStart = bal.tfsa ?? 0;
+      const tfsaPlan = tfsaYear(tfsaStart, {
+        tfsaYearsToRetire: Math.max(0, Math.min(s.retireAge, 71) - s.currentAge),
+        tfsaDesiredMonthly: s.tfsaDesiredMonthly ?? 0,
+        tfsaContribution: s.tfsaAnnualContribution ?? 0,
+        tfsaReturnRate: s.tfsaReturnRate ?? 5,
+      }, y, idxFactor);
+      const tfsaWithdrawal = tfsaPlan.withdrawal;
+      const tfsaContribution = tfsaPlan.contribution;
+      const tfsaGrowth = tfsaPlan.growth;
+      const tfsaEnd = tfsaPlan.end;
+
       const other = s.otherIncomeMonthly * 12 * idxFactor;
 
       const eligiblePension = dbPension + (age >= 65 ? rrspWithdrawal : 0);
@@ -284,9 +305,9 @@ function runProjection(household, s1, s2) {
 
       return {
         age, alive,
-        dbPension, cpp, oasGross, rrspWithdrawal, other,
+        dbPension, cpp, oasGross, rrspWithdrawal, tfsaWithdrawal, tfsaStart, tfsaGrowth, tfsaContribution, tfsaEnd, other,
         eligiblePension, taxableIncome,
-        balances: { rrsp: rrspEnd },
+        balances: { rrsp: rrspEnd, tfsa: tfsaEnd },
       };
     };
 
@@ -308,8 +329,9 @@ function runProjection(household, s1, s2) {
       const t2 = r2.taxableIncome - give2 + give1;
       const e1 = r1.eligiblePension - give1 + give2;
       const e2 = r2.eligiblePension - give2 + give1;
-      const tax1 = taxFor(r1, t1, e1), tax2 = taxFor(r2, t2, e2);
       const c1 = clawFor(r1, t1), c2 = clawFor(r2, t2);
+      // OAS recovery tax is deductible in calculating net income (line 23500).
+      const tax1 = taxFor(r1, t1 - c1, e1), tax2 = taxFor(r2, t2 - c2, e2);
       return { dir, frac, transfer, t1, t2, tax1, tax2, c1, c2, taxSum: tax1.totalTax + tax2.totalTax, clawSum: c1 + c2, cost: tax1.totalTax + tax2.totalTax + c1 + c2 };
     };
     const none = evalSplit(0, 0);
@@ -332,8 +354,8 @@ function runProjection(household, s1, s2) {
     // Money saved vs. doing nothing special
     const splitTaxSaved = none.taxSum - best.taxSum;
     const splitOasKept = none.clawSum - best.clawSum;
-    const noCredTax = (row, taxable) => row.alive ? spouseTax(taxable, 0, 0, fedIdx, bcIdx).totalTax : 0;
-    const seniorCreditSaved = Math.max(0, noCredTax(r1, best.t1) + noCredTax(r2, best.t2) - best.taxSum);
+    const noCredTax = (row, taxable, claw) => row.alive ? spouseTax(taxable - claw, 0, 0, fedIdx, bcIdx).totalTax : 0;
+    const seniorCreditSaved = Math.max(0, noCredTax(r1, best.t1, best.c1) + noCredTax(r2, best.t2, best.c2) - best.taxSum);
 
     const finalize = (row, taxable, tax, claw, splitAmount) => {
       if (!row.alive) return { ...row, taxableIncomeFinal: 0, splitAmount: 0, tax: { fedTax: 0, bcTax: 0, totalTax: 0 }, oasClawback: 0, oasNet: 0 };
@@ -364,7 +386,7 @@ function runProjection(household, s1, s2) {
     s2Final = { ...s2Final, gis: s2Final.alive ? gis2 : 0 };
 
     const netAnnual = (sp) => sp.alive
-      ? sp.dbPension + sp.cpp + sp.oasNet + sp.rrspWithdrawal + sp.other + sp.gis - sp.tax.totalTax
+      ? sp.dbPension + sp.cpp + sp.oasNet + sp.rrspWithdrawal + (sp.tfsaWithdrawal ?? 0) + sp.other + sp.gis - sp.tax.totalTax
       : 0;
 
     const householdNetAnnual = netAnnual(s1Final) + netAnnual(s2Final);
@@ -484,8 +506,21 @@ function spouseSummaries(s) {
 }
 
 function SpousePanel({ prefix, spouse, setSpouse, open, setOpen, infl }) {
+  const householdInflation = infl;
   const upd = (k) => (v) => setSpouse({ ...spouse, [k]: v });
   const sm = spouseSummaries(spouse);
+  const tfsaYearsToRetire = Math.max(0, Math.min(spouse.retireAge, 71) - spouse.currentAge);
+  const tfsaInfl = (infl ?? 0) / 100;
+  let tfsaFutureValue = spouse.tfsaBalance ?? 0;
+  let tfsaLastGrowth = 0;
+  const tfsaSchedule = [];
+  for (let y = 0; y < tfsaYearsToRetire; y++) {
+    tfsaLastGrowth = tfsaFutureValue * ((spouse.tfsaReturnRate ?? 5) / 100);
+    const contribution = (spouse.tfsaAnnualContribution ?? 0) * Math.pow(1 + tfsaInfl, y);
+    tfsaFutureValue += tfsaLastGrowth + contribution;
+    tfsaSchedule.push({ year: y + 1, growth: tfsaLastGrowth, contribution, balance: tfsaFutureValue });
+  }
+  const tfsaTodayValue = tfsaFutureValue / Math.pow(1 + tfsaInfl, tfsaYearsToRetire);
   const O = { open, setOpen, level: 2 };
   return (
     <Section id={`${prefix}`} title={spouse.name} summary={sm.about} open={open} setOpen={setOpen}>
@@ -504,9 +539,12 @@ function SpousePanel({ prefix, spouse, setSpouse, open, setOpen, infl }) {
 
       <Section id={`${prefix}-db`} title="Workplace pension" summary={sm.db} {...O}>
         <div className="rl-form-grid">
-          <Field label="Monthly pension" unit="$" hint="The amount your employer's pension plan pays each month, before tax. Leave 0 if none." value={spouse.dbPensionMonthly} onChange={upd("dbPensionMonthly")} step={50} />
+          <Field label="Monthly pension amount" unit="$" hint="Enter the pension in today's dollars unless you select the future-value option." value={spouse.dbPensionMonthly} onChange={upd("dbPensionMonthly")} step={50} />
           <Field label="Starts at age" unit="age" value={spouse.dbPensionStartAge} onChange={upd("dbPensionStartAge")} />
-          <Field label="Yearly increase" unit="%" hint="Use 0 if your pension stays the same every year." value={spouse.dbIndexRate} onChange={upd("dbIndexRate")} step={0.1} />
+          <div className="rl-field-wide"><ModeButtons value={spouse.dbBasis ?? "today"} onChange={upd("dbBasis")} options={[["today", "Amount is in today's dollars"], ["future", "Amount is already the value at start age"]]} /></div>
+          {spouse.dbBasis !== "future" && <Field label="Annual increase before pension starts" unit="%" hint="Use the expected pension escalation before commencement. This is separate from post-retirement indexing." value={spouse.dbPreRate ?? 2.5} onChange={upd("dbPreRate")} step={0.1} />}
+          <Field label="Annual pension indexing after it starts" unit="%" hint="Expected annual increase after commencement. Use 0 if not indexed." value={spouse.dbIndexRate} onChange={upd("dbIndexRate")} step={0.1} />
+          {spouse.dbPensionMonthly > 0 && (() => { const n = Math.max(0, spouse.dbPensionStartAge - spouse.currentAge); const future = spouse.dbPensionMonthly * (spouse.dbBasis === "future" ? 1 : Math.pow(1 + (spouse.dbPreRate ?? 2.5) / 100, n)); const real = future / Math.pow(1 + (householdInflation ?? 0) / 100, n); return <div className="rl-field-wide rl-note">Estimated at age {spouse.dbPensionStartAge}: <strong>{fmt(future)}/mo</strong> in future dollars, equivalent to <strong>{fmt(real)}/mo</strong> in today's purchasing power. Post-start indexing is applied separately.</div>; })()}
         </div>
       </Section>
 
@@ -545,6 +583,20 @@ function SpousePanel({ prefix, spouse, setSpouse, open, setOpen, infl }) {
           <Field label="Fixed monthly withdrawal (optional)" unit="$" value={spouse.rrspDesiredMonthly} onChange={upd("rrspDesiredMonthly")} step={50} />
           <RrspResults s={spouse} infl={infl} />
           <div className="rl-field-wide rl-note">An RRSP is a savings account for retirement. The year you turn 71 it turns into a RRIF, and the government makes you take out a minimum amount each year. The app handles that for you. Leave the balance at 0 if you have none.</div>
+        </div>
+      </Section>
+
+      <Section id={`${prefix}-tfsa`} title="TFSA (tax-free savings)" summary={(spouse.tfsaBalance ?? 0) > 0 ? `${fmt(spouse.tfsaBalance)} saved` : "No TFSA balance entered"} {...O}>
+        <div className="rl-form-grid">
+          <Field label="Current TFSA balance" unit="$" value={spouse.tfsaBalance ?? 0} onChange={upd("tfsaBalance")} step={1000} />
+          <Field label="Annual TFSA contribution" unit="$" hint="Enter your planned annual contribution. Confirm available CRA contribution room separately." value={spouse.tfsaAnnualContribution ?? 0} onChange={upd("tfsaAnnualContribution")} step={500} />
+          <Field label="Expected annual investment return" unit="%" value={spouse.tfsaReturnRate ?? 5} onChange={upd("tfsaReturnRate")} step={0.25} />
+          <Field label="Planned monthly withdrawal in retirement" unit="$" hint="Optional. Withdrawals are tax-free and excluded from taxable income and OAS/GIS tests." value={spouse.tfsaDesiredMonthly ?? 0} onChange={upd("tfsaDesiredMonthly")} step={50} />
+          <div className="rl-field-wide rl-note">
+            Projected TFSA at age {Math.min(spouse.retireAge, 71)}: <strong>{fmt(tfsaFutureValue)}</strong> in future dollars, equivalent to <strong>{fmt(tfsaTodayValue)}</strong> in today's dollars. Estimated investment growth in the final saving year: <strong>{fmt(tfsaLastGrowth)}</strong>.
+            <br />Contributions increase with the household inflation assumption until retirement. TFSA withdrawals are included in take-home cash flow but do not affect income tax, OAS recovery, GIS or pension splitting.
+          </div>
+          {tfsaSchedule.length > 0 && <details className="rl-field-wide"><summary>TFSA growth by year</summary><table className="rl-table"><thead><tr><th>Year</th><th>Contribution</th><th>Investment growth</th><th>Year-end balance</th></tr></thead><tbody>{tfsaSchedule.map((r) => <tr key={r.year}><td>{r.year}</td><td>{fmt(r.contribution)}</td><td>{fmt(r.growth)}</td><td>{fmt(r.balance)}</td></tr>)}</tbody></table></details>}
         </div>
       </Section>
 
@@ -765,7 +817,7 @@ export default function RetirementLedger() {
 
   const allOpen = (v) => {
     const o = { hh: v };
-    ["s1", "s2"].forEach((p) => { o[p] = true; ["about", "db", "cpp", "oas", "rrsp", "other"].forEach((k) => { o[`${p}-${k}`] = v; }); });
+    ["s1", "s2"].forEach((p) => { o[p] = true; ["about", "db", "cpp", "oas", "rrsp", "tfsa", "other"].forEach((k) => { o[`${p}-${k}`] = v; }); });
     setOpen(o);
   };
 
@@ -841,7 +893,7 @@ export default function RetirementLedger() {
               <div className="rl-minis">
                 <div className="rl-mini"><div className="rl-mini-label">Income tax</div><div className="rl-mini-value">{fmt(selected.householdTax)}</div></div>
                 <div className="rl-mini"><div className="rl-mini-label">Money saved</div><div className="rl-mini-value sky">{fmt(savedThisYear)}</div></div>
-                <div className="rl-mini"><div className="rl-mini-label">OAS taken back</div><div className="rl-mini-value">{selected.householdClawback > 1 ? fmt(selected.householdClawback) : "None"}</div></div>
+                <div className="rl-mini"><div className="rl-mini-label">OAS recovery / month</div><div className="rl-mini-value">{selected.householdClawback > 1 ? fmt(selected.householdClawback / 12) : "None"}</div></div>
                 <div className="rl-mini"><div className="rl-mini-label">GIS top-up</div><div className="rl-mini-value">{selected.householdGis > 1 ? fmt(selected.householdGis) : "None"}</div></div>
               </div>
             </div>
@@ -915,8 +967,13 @@ export default function RetirementLedger() {
                         <tbody>
                           <tr><td>Workplace pension</td><td>{fmt(sd.dbPension / 12)}/mo</td></tr>
                           <tr><td>CPP</td><td>{fmt(sd.cpp / 12)}/mo</td></tr>
-                          <tr><td>OAS (after any amount taken back)</td><td>{fmt(sd.oasNet / 12)}/mo</td></tr>
+                          <tr><td>OAS before recovery</td><td>{fmt(sd.oasGross / 12)}/mo</td></tr>
+                          <tr><td>OAS recovery tax (monthly equivalent)</td><td>−{fmt(sd.oasClawback / 12)}/mo</td></tr>
+                          <tr><td>Net OAS received</td><td>{fmt(sd.oasNet / 12)}/mo</td></tr>
                           <tr><td>RRSP / RRIF</td><td>{fmt(sd.rrspWithdrawal / 12)}/mo</td></tr>
+                          <tr><td>TFSA withdrawal (tax-free)</td><td>{fmt((sd.tfsaWithdrawal ?? 0) / 12)}/mo</td></tr>
+                          <tr><td>RRSP / RRIF balance at year end</td><td>{fmt(sd.balances?.rrsp ?? 0)}</td></tr>
+                          <tr><td>TFSA balance at year end</td><td>{fmt(sd.balances?.tfsa ?? 0)}</td></tr>
                           <tr><td>Other income</td><td>{fmt(sd.other / 12)}/mo</td></tr>
                           {sd.gis > 1 && <tr><td>GIS (tax-free)</td><td>{fmt(sd.gis / 12)}/mo</td></tr>}
                           {Math.abs(sd.splitAmount) > 1 && <tr><td className="rl-split">{sd.splitAmount < 0 ? "Pension split away (tax only)" : "Pension split in (tax only)"}</td><td className="rl-split">{sd.splitAmount < 0 ? "−" : "+"}{fmt(Math.abs(sd.splitAmount))}/yr</td></tr>}
@@ -938,7 +995,7 @@ export default function RetirementLedger() {
           <section className="rl-tile light">
             <div className="rl-tile-inner center">
               <h1 className="rl-display">Year by year</h1>
-              <p className="rl-lead">Every year of your plan. Amounts are for the whole year unless marked monthly. Tap a row to pick that year.</p>
+              <p className="rl-lead">Every year of your plan. Amounts are annual unless the column says monthly. Tap a row to pick that year.</p>
             </div>
           </section>
           <section className="rl-tile parch">
@@ -946,7 +1003,7 @@ export default function RetirementLedger() {
               <div className="rl-panel rl-block">
                 <div className="rl-scroll">
                   <table className="rl-table">
-                    <thead><tr><th>Year</th><th>Ages</th><th>Income before tax</th><th>Pension moved</th><th>Income tax</th><th>OAS taken back</th><th>GIS</th><th>Take-home per month</th></tr></thead>
+                    <thead><tr><th>Year</th><th>Ages</th><th>Income before tax</th><th>Pension moved</th><th>Income tax</th><th>OAS recovery / month</th><th>GIS</th><th>Take-home per month</th></tr></thead>
                     <tbody>
                       {view.map((r) => (
                         <tr key={r.year} className={r.y === yearIdx ? "rl-row-sel" : "rl-row"} onClick={() => setYearSel(r.y)} tabIndex={0} aria-selected={r.y === yearIdx} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setYearSel(r.y); } }}>
@@ -955,7 +1012,7 @@ export default function RetirementLedger() {
                           <td>{fmt(r.householdGross)}</td>
                           <td className={r.splitTransfer > 1 ? "rl-split" : ""}>{r.splitTransfer > 1 ? `${fmt(r.splitTransfer)} to ${r.s1.splitAmount > 0 ? s1.name : s2.name}` : "–"}</td>
                           <td>{fmt(r.householdTax)}</td>
-                          <td className={r.householdClawback > 1 ? "rl-flag" : ""}>{r.householdClawback > 1 ? fmt(r.householdClawback) : "–"}</td>
+                          <td className={r.householdClawback > 1 ? "rl-flag" : ""}>{r.householdClawback > 1 ? fmt(r.householdClawback / 12) : "–"}</td>
                           <td>{r.householdGis > 1 ? fmt(r.householdGis) : "–"}</td>
                           <td>{fmt(r.householdNetMonthly)}</td>
                         </tr>
@@ -974,9 +1031,9 @@ export default function RetirementLedger() {
               <table className="rl-table">
                 <thead><tr><th></th><th>{s1.name}</th><th>{s2.name}</th></tr></thead>
                 <tbody>
-                  <tr><td>OAS before any amount is taken back</td><td>{selected.s1.alive ? fmt(selected.s1.oasGross / 12) + "/mo" : "–"}</td><td>{selected.s2.alive ? fmt(selected.s2.oasGross / 12) + "/mo" : "–"}</td></tr>
-                  <tr><td>OAS taken back</td><td>{selected.s1.oasClawback > 1 ? fmt(selected.s1.oasClawback) + "/yr" : "–"}</td><td>{selected.s2.oasClawback > 1 ? fmt(selected.s2.oasClawback) + "/yr" : "–"}</td></tr>
-                  <tr><td>OAS you receive</td><td>{selected.s1.alive ? fmt(selected.s1.oasNet / 12) + "/mo" : "–"}</td><td>{selected.s2.alive ? fmt(selected.s2.oasNet / 12) + "/mo" : "–"}</td></tr>
+                  <tr><td>Gross OAS</td><td>{selected.s1.alive ? fmt(selected.s1.oasGross / 12) + "/mo" : "–"}</td><td>{selected.s2.alive ? fmt(selected.s2.oasGross / 12) + "/mo" : "–"}</td></tr>
+                  <tr><td>OAS recovery tax (monthly equivalent)</td><td>{selected.s1.alive ? fmt(selected.s1.oasClawback / 12) + "/mo" : "–"}</td><td>{selected.s2.alive ? fmt(selected.s2.oasClawback / 12) + "/mo" : "–"}</td></tr>
+                  <tr><td>Net OAS received</td><td>{selected.s1.alive ? fmt(selected.s1.oasNet / 12) + "/mo" : "–"}</td><td>{selected.s2.alive ? fmt(selected.s2.oasNet / 12) + "/mo" : "–"}</td></tr>
                   <tr className="rl-total"><td>GIS (tax-free)</td><td>{selected.s1.gis > 1 ? fmt(selected.s1.gis / 12) + "/mo" : "$0"}</td><td>{selected.s2.gis > 1 ? fmt(selected.s2.gis / 12) + "/mo" : "$0"}</td></tr>
                 </tbody>
               </table>
