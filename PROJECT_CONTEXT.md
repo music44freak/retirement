@@ -2,29 +2,40 @@
 Updated 2026-12-23.
 
 ## Architecture
-React 18 + Vite. UI and main engine in `src/App.jsx`; newer pure calculations in `src/calc/retirement.js`; tests in `tests/`. Inputs live in sessionStorage.
+React 18 + Vite. Main UI and household projection engine are in `src/App.jsx`; reusable pension/TFSA/OAS calculations are in `src/calc/retirement.js`; Node tests are in `tests/`. User inputs are persisted in browser sessionStorage.
 
-## Features
-DB pension, CPP (typed or estimated), OAS, GIS, RRSP/RRIF minimums, pension splitting, 2026 federal and BC tax, summary / year-by-year / strategy pages.
-Added by `apply-update.mjs`: pension today's-dollars or at-start basis, TFSA, OAS gross/recovery/net rows.
-Fixed: OAS recovery now deducted before tax (line 23500); survivor GIS uses 50% reduction; year slider remount; split search in 1% steps; input clamping.
+## Implemented in this version
+- DB pension input can be treated as today's value or as an amount already projected to pension start age.
+- Separate pre-commencement pension escalation and post-commencement pension indexing assumptions. Pension value at commencement is shown in future dollars and converted to today's purchasing power using household inflation.
+- TFSA current balance, annual contributions, expected return and optional monthly retirement withdrawals.
+- TFSA contributions increase with household inflation until retirement; TFSA growth and withdrawals are projected annually.
+- TFSA withdrawals are included in take-home cash flow but excluded from taxable income, OAS recovery, GIS income testing and pension splitting.
+- TFSA balances are included in year-by-year asset balances and the spouse income breakdown.
+- OAS gross amount, recovery-tax monthly equivalent and net OAS are shown in the selected-year spouse breakdown and OAS/GIS table. The household year-by-year table shows combined monthly-equivalent recovery.
+- OAS recovery deduction is reflected in the income-tax calculation as a line-23500 style deduction. The UI notes that actual withholding follows the prior-year income July-to-June schedule; projection displays an annualized monthly equivalent in the income year.
+- Existing CPP, GIS, RRSP/RRIF, pension splitting, federal/BC tax estimates, summary and year-by-year projections retained.
 
-## Assumptions
-- Tax parameters are 2026 (top of App.jsx). OAS threshold $95,323 for 2026 income. TFSA limit $7,000 (2026), $7,500 (2027).
-- OAS recovery is shown in the income year; in reality it is withheld July to June afterwards.
-- TFSA: withdraw at start of year, contribute at year end, contributions stop at retirement. Room is not tracked.
-- TFSA withdrawals never enter taxable income, OAS recovery, GIS or splitting.
-
-## Sources
-- https://www.canada.ca/en/services/benefits/publicpensions/old-age-security/recovery-tax.html
-- https://www.canada.ca/line-23500
-- TFSA 2027: https://www.advisor.ca/tax/tax-strategies/tfsa-dollar-limit-rises-to-7500-in-2027-cra/ (secondary)
+## Calculation conventions
+- Tax and benefit parameters in `src/App.jsx` are 2026 planning estimates and must be verified against CRA/ESDC/BC publications before financial decisions or tax filing.
+- Pension pre-start growth is separate from post-start indexing. Selecting `future` basis prevents pre-start growth from being applied again.
+- TFSA contributions are modelled at year-end; withdrawals at year-start; growth applies to the post-withdrawal balance. Contributions stop at the modelled retirement age (capped at 71 to match the RRSP/RRIF retirement convention).
+- TFSA withdrawal amount is escalated with household inflation to maintain today's-dollar purchasing power.
+- TFSA contribution room and overcontribution penalties are not modelled. Users must verify available CRA room.
+- OAS recovery is shown in the income year as a monthly equivalent, while actual recovery withholding is normally based on prior-year income and occurs July through June.
+- GIS, tax brackets, credits and OAS maximums remain estimates, not tax-return calculations.
 
 ## Tests
-`node --test tests/*.test.mjs` covers the calc module only. Patch script and `npm run build` not yet run against the repo.
+Run `node --test tests/*.test.mjs`. Tests cover pension pre-start growth and post-start indexing, future-basis handling, TFSA growth/contribution/withdrawal and inflation escalation, OAS recovery caps, and input sanitization.
 
-## Security review (focused, by reading)
-No server or secrets; React escapes names; no HTML injection found. Open: Google Fonts request leaks visits; Vite 5 / esbuild 0.21 have dev-server advisories (run `npm audit`).
+## Build status
+`npm run build` could not be completed in the editing environment because the dependency installation did not finish and the Vite executable was unavailable. Run `npm ci` followed by `npm run build` in a network-enabled environment before deployment.
 
-## Outstanding
-2027 tax parameters; move parameters out of App.jsx; full bracket re-verification; RRSP/TFSA rollover to survivor (balances currently vanish at death); RRSP contributions and room; CPP/OAS start-age comparison; non-registered accounts; scenarios; PDF/Excel export; withdrawal optimizer.
+## Outstanding / known limitations
+- Verify all 2026 federal and BC brackets, credits and benefit parameters against primary government sources.
+- Confirm pension pre-start escalation against each employer plan's actual early-retirement/indexation rules; it is an editable assumption, not a universal rule.
+- TFSA contribution room, spouse-to-spouse transfers, successor-holder rules and beneficiary treatment are not modelled.
+- RRSP/TFSA rollover to a surviving spouse is not modelled; balances may not carry forward after death.
+- OAS recovery withholding timing is simplified in the projection.
+- GIS formula is a planning approximation; household/family-status and income-definition details need a dedicated CRA-rule audit.
+- CPP estimate is simplified; use a My Service Canada Statement of Contributions for personalized estimates.
+- Add full integration/browser tests and security/dependency audit before public deployment.

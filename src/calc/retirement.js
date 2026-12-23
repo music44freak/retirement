@@ -7,7 +7,8 @@ export function sanitizeSpouse(s) {
   const out = { ...s, currentAge, lifeExpectancy: num(s.lifeExpectancy, currentAge, 120, 95) };
   for (const k of ["dbPensionMonthly", "rrspBalance", "rrspDesiredMonthly", "otherIncomeMonthly",
     "tfsaBalance", "tfsaContribution", "tfsaDesiredMonthly", "tfsaYearsToRetire"]) out[k] = num(s[k], 0, 1e9);
-  for (const k of ["dbIndexRate", "dbPreRate", "rrspReturnRate", "tfsaReturnRate"]) out[k] = num(s[k], -10, 20, 0);
+  for (const k of ["dbIndexRate", "rrspReturnRate", "tfsaReturnRate"]) out[k] = num(s[k], -10, 20, 0);
+  out.dbPreRate = num(s.dbPreRate, -10, 20, 2.5);
   return out;
 }
 
@@ -15,7 +16,7 @@ export function sanitizeSpouse(s) {
 // the figure at the start date, so no pre-start growth (avoids double counting).
 export function pensionAtStart(s, inflationRate = 0) {
   const years = Math.max(0, s.dbPensionStartAge - s.currentAge);
-  const growth = s.dbBasis === "future" ? 1 : Math.pow(1 + (s.dbPreRate ?? 0) / 100, years);
+  const growth = s.dbBasis === "future" ? 1 : Math.pow(1 + (s.dbPreRate ?? 2.5) / 100, years);
   const monthly = s.dbPensionMonthly * growth;
   return { years, monthly, annual: monthly * 12, monthlyTodayDollars: monthly / Math.pow(1 + inflationRate / 100, years) };
 }
@@ -27,11 +28,11 @@ export function pensionInYear(s, y) {
 }
 
 // Withdrawal at the start of the year, growth on the remainder, contribution at year end.
-export function tfsaYear(balance, s, y) {
+export function tfsaYear(balance, s, y, inflationFactor = 1) {
   const retired = y >= s.tfsaYearsToRetire;
-  const withdrawal = retired ? Math.min(balance, s.tfsaDesiredMonthly * 12) : 0;
+  const withdrawal = retired ? Math.min(balance, s.tfsaDesiredMonthly * 12 * inflationFactor) : 0;
   const growth = (balance - withdrawal) * (s.tfsaReturnRate / 100);
-  const contribution = retired ? 0 : s.tfsaContribution;
+  const contribution = retired ? 0 : s.tfsaContribution * inflationFactor;
   return { withdrawal, growth, contribution, end: Math.max(0, balance - withdrawal + growth + contribution) };
 }
 
@@ -39,7 +40,7 @@ export function tfsaProjection(s, inflationRate) {
   let balance = s.tfsaBalance;
   const schedule = [];
   for (let y = 0; y < s.tfsaYearsToRetire; y++) {
-    const r = tfsaYear(balance, s, y);
+    const r = tfsaYear(balance, s, y, Math.pow(1 + inflationRate / 100, y));
     schedule.push({ y: y + 1, growth: r.growth, balance: r.end });
     balance = r.end;
   }

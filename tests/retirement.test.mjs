@@ -10,12 +10,20 @@ test("pension inflation", () => {
   assert.equal(pensionInYear(s, 4), 0);
   near(pensionInYear(s, 6), 12000 * 1.02 ** 5 * 1.01);
   near(pensionAtStart({ ...s, dbBasis: "future" }).monthly, 1000);
+  near(pensionAtStart({ ...s, dbPreRate: 2.5 }, 2.5).monthlyTodayDollars, 1000);
   near(pensionInYear({ ...s, currentAge: 70 }, 2), 12000 * 1.01 ** 2);
+  near(pensionInYear({ ...s, dbBasis: "future" }, 5), 12000);
 });
 test("TFSA", () => {
   near(tfsaProjection(s, 0).balance, (10000 * 1.05 + 1000) * 1.05 + 1000);
+  const indexedProjection = tfsaProjection(s, 2.5);
+  near(indexedProjection.balance, (10000 * 1.05 + 1000) * 1.05 + 1025);
+  near(indexedProjection.todayDollars, indexedProjection.balance / (1.025 ** 2));
   assert.equal(tfsaYear(500, s, 2).withdrawal, 500);
   assert.equal(tfsaYear(500, s, 0).withdrawal, 0);
+  const indexed = tfsaYear(1000, { ...s, tfsaYearsToRetire: 2, tfsaContribution: 1000, tfsaDesiredMonthly: 0 }, 1, 1.025);
+  near(indexed.contribution, 1025);
+  near(indexed.end, 1000 * 1.05 + 1025);
   near(tfsaProjection({ ...s, tfsaReturnRate: 0, tfsaYearsToRetire: 0 }, 0).monthly, 10000 / 31 / 12);
 });
 test("OAS recovery", () => {

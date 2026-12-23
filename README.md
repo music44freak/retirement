@@ -28,6 +28,15 @@ npm run build    # production build in dist/
 
 ## Not included
 
-Survivor benefits, GST/HST and BC credits, medical and charitable credits, dividends and capital gains, the OAS repayment deduction on the tax return, GIS use of prior-year income, withholding and instalments.
+Survivor benefits, GST/HST and BC credits, medical and charitable credits, dividends and capital gains, detailed GIS prior-year income treatment, and actual OAS withholding timing / tax instalments.
 
 This is a planning tool. It is not tax or financial advice. Have an accountant confirm anything you rely on.
+
+
+## Recent additions
+- Employer pension future-value projection with separate pre-start escalation and post-start indexing assumptions.
+- TFSA balance, annual contributions, growth, projected future value, optional tax-free retirement withdrawals and asset-balance reporting. TFSA withdrawals are excluded from taxable income, OAS recovery, GIS and pension splitting.
+- OAS gross, monthly-equivalent recovery tax and net monthly OAS breakdown.
+
+## Verify before deployment
+This is a planning estimate, not tax software. Confirm all tax/benefit parameters and calculations against current CRA, Service Canada and BC government publications. Run `npm ci`, `npm run build` and `node --test tests/*.test.mjs` before deploying.
