@@ -633,7 +633,7 @@ function HouseholdPanel({ household, setHousehold, open, setOpen }) {
     <Section id="hh" title="Household settings" summary={sum} open={open} setOpen={setOpen}>
       <div className="rl-form-grid">
         <Field label="Yearly price increases (inflation)" unit="%" hint="How much prices rise each year. 2.5% is a common guess." value={household.inflationRate} onChange={set("inflationRate")} step={0.1} />
-        <Field label="Monthly spending you want in retirement" unit="$" hint="After tax, both of you, in today's dollars." value={household.spendingTarget} onChange={set("spendingTarget")} step={100} />
+        <Field label="Monthly spending goal (today's $, after tax)" unit="$" hint="After tax, both of you, in today's dollars." value={household.spendingTarget} onChange={set("spendingTarget")} step={100} />
         <Field label="Yearly rise in the GIS income limit" unit="%" hint="About 2% is typical." value={household.gisIndexRate} onChange={set("gisIndexRate")} step={0.1} />
       </div>
       <div className="rl-toggle-row">
@@ -790,12 +790,26 @@ function buildStrategies(household, s1, s2, rows) {
 
 /* ---------------------------- App ---------------------------- */
 const PAGES = [
-  ["inputs", "Your plan"],
+  ["inputs", "Plan"],
   ["summary", "Results"],
 ];
 
 const KEEP = new Set(["year", "y", "age", "splitFrac", "gisIdx_", "fedIdx", "bcIdx", "splitDir"]);
 const deflate = (o, d) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, KEEP.has(k) ? v : typeof v === "number" ? v / d : v && typeof v === "object" ? deflate(v, d) : v]));
+
+function Sources({ row, rows = true }) {
+  const sum = (f) => [row.s1, row.s2].reduce((a, p) => a + (p.alive ? p[f] || 0 : 0), 0) / 12;
+  const list = [["Workplace pension", sum("dbPension"), "#14213d"], ["CPP", sum("cpp"), "#1d5fd0"], ["OAS", sum("oasNet"), "#5b93e8"], ["GIS", sum("gis"), "#8ab4f0"], ["RRSP / RRIF", sum("rrspWithdrawal"), "#c77700"], ["TFSA", sum("tfsaWithdrawal"), "#f0b44c"], ["Other income", sum("other"), "#7a8499"]].filter((x) => x[1] > 0.5);
+  return (
+    <>
+      <div className="rl-bar" aria-hidden="true">{list.map(([n, v, c]) => <span key={n} style={{ flex: v, background: c }} />)}</div>
+      {rows && <div className="rl-src">
+        {list.map(([n, v, c]) => <div key={n}><span><i style={{ background: c }} />{n}</span><b>{fmt(v)}</b></div>)}
+        <div className="rl-src-tax"><span>Income tax</span><b>−{fmt(row.householdTax / 12)}</b></div>
+      </div>}
+    </>
+  );
+}
 
 export default function RetirementLedger() {
   const saved = useMemo(() => loadSaved(), []);
@@ -818,6 +832,7 @@ export default function RetirementLedger() {
   const firstIncome = Math.max(0, rows.findIndex((r) => r.householdGross > 0));
   const yearIdx = Math.min(yearSel < 0 ? firstIncome : yearSel, rows.length - 1);
   const [today, setToday] = useState(true);
+  const [step, setStep] = useState(0);
   const dollars = (list) => (today ? list.map((x) => deflate(x, Math.pow(1 + household.inflationRate / 100, x.y))) : list);
   const view = dollars(rows);
   const selected = view[yearIdx];
@@ -869,7 +884,7 @@ export default function RetirementLedger() {
 
       <nav className="rl-nav" aria-label="Pages">
         <div className="rl-nav-inner">
-          <span className="rl-brand">Retirement Income Planner</span>
+          <span className="rl-brand">Retire</span>
           <div className="rl-nav-links">
             {PAGES.map(([id, label]) => (
               <button key={id} type="button" className={`rl-nav-link ${page === id ? "active" : ""}`} onClick={() => go(id)} aria-current={page === id ? "page" : undefined}>{label}</button>
@@ -879,52 +894,74 @@ export default function RetirementLedger() {
         </div>
       </nav>
 
-      <div className="rl-subnav">
-        <div className="rl-subnav-inner">
-          <span className="rl-subnav-title">{titles[page]}</span>
-          <span className="rl-subnav-live">
-            <span>{selected?.year} take-home <strong>{fmt(selected?.householdNetMonthly || 0)}/mo</strong></span>
-            <span className="rl-hide-sm">Money saved <strong>{fmt(savedThisYear)}</strong></span>
-          </span>
-        </div>
-      </div>
-
       {page === "inputs" && (
-        <>
-          
-          <section className="rl-tile parch">
-            <div className="rl-tile-inner">
-              <div className="rl-panel"><HouseholdPanel household={household} setHousehold={setHousehold} open={open} setOpen={setOpen} /></div>
-              <div className="rl-two">
-                <div className="rl-panel"><SpousePanel infl={household.inflationRate} prefix="s1" spouse={s1} setSpouse={setS1} open={open} setOpen={setOpen} /></div>
-                <div className="rl-panel"><SpousePanel infl={household.inflationRate} prefix="s2" spouse={s2} setSpouse={setS2} open={open} setOpen={setOpen} /></div>
+        <section className="rl-tile parch">
+          <div className="rl-tile-inner rl-plan">
+            <div className="rl-stepper">
+              {["Household", s1.name, s2.name].map((n, k) => (
+                <button key={k} type="button" className={step === k ? "active" : ""} aria-current={step === k ? "step" : undefined} onClick={() => setStep(k)}>{n}</button>
+              ))}
+            </div>
+            <div>
+              <div className="rl-panel">
+                {step === 0 && <HouseholdPanel household={household} setHousehold={setHousehold} open={open} setOpen={setOpen} />}
+                {step === 1 && <SpousePanel infl={household.inflationRate} prefix="s1" spouse={s1} setSpouse={setS1} open={open} setOpen={setOpen} />}
+                {step === 2 && <SpousePanel infl={household.inflationRate} prefix="s2" spouse={s2} setSpouse={setS2} open={open} setOpen={setOpen} />}
               </div>
-              <div className="rl-cta-row" style={{ marginTop: 40 }}>
-                <button type="button" className="rl-btn-primary" onClick={() => go("summary")}>See my results</button>
+              <div className="rl-step-nav">
+                <button type="button" className="rl-btn-secondary" disabled={step === 0} onClick={() => setStep(step - 1)}>Back</button>
+                <button type="button" className="rl-btn-primary" onClick={() => (step < 2 ? setStep(step + 1) : go("summary"))}>{step < 2 ? "Continue" : "See my results"}</button>
               </div>
             </div>
-          </section>
-        </>
+            {selected && <aside className="rl-card-box">
+              <div>Take-home in {selected.year}</div>
+              <div className="rl-big rl-big-sm">{fmt(selected.householdNetMonthly)}/mo</div>
+              <Sources row={selected} />
+            </aside>}
+          </div>
+        </section>
       )}
 
       {page === "summary" && selected && (
         <>
-          <section className="rl-tile dark">
-            <div className="rl-tile-inner center">
-              {yearPicker()}
-              <div className="rl-hero-label">You take home</div>
-              <div className="rl-hero-number">{fmt(selected.householdNetMonthly)}<span className="rl-hero-unit"> a month</span></div>
-              <p className="rl-lead on-dark">That is {fmt(selected.householdNetAnnual)} a year after {fmt(selected.householdTax)} in income tax, {today ? "in today's dollars" : `in ${selected.year} dollars`}.</p>
-              <label className="rl-today"><input type="checkbox" checked={today} onChange={(e) => setToday(e.target.checked)} /> Show all amounts in today's dollars</label>
-              <div className="rl-minis">
-                <div className="rl-mini"><div className="rl-mini-label">Income tax</div><div className="rl-mini-value">{fmt(selected.householdTax)}</div></div>
-                <div className="rl-mini"><div className="rl-mini-label">Money saved</div><div className="rl-mini-value sky">{fmt(savedThisYear)}</div></div>
-                <div className="rl-mini"><div className="rl-mini-label">OAS taken back</div><div className="rl-mini-value">{selected.householdClawback > 1 ? fmt(selected.householdClawback / 12) + "/mo" : "None"}</div>{selected.householdClawback > 1 && <div className="rl-mini-sub">{fmt(selected.householdClawback)} a year</div>}</div>
-                <div className="rl-mini"><div className="rl-mini-label">GIS top-up</div><div className="rl-mini-value">{selected.householdGis > 1 ? fmt(selected.householdGis) : "None"}</div></div>
+          <section className="rl-tile parch">
+            <div className="rl-tile-inner rl-results">
+              <div className="rl-card-box">
+                {yearPicker()}
+                <div>Monthly take-home in {selected.year}{today ? ", today's dollars" : ""}</div>
+                <div className="rl-big">{fmt(selected.householdNetMonthly)}</div>
+                {household.spendingTarget > 0 && today && (() => {
+                  const gap = household.spendingTarget - selected.householdNetMonthly;
+                  return <div className={gap > 0 ? "rl-short" : "rl-ok"}>{gap > 0 ? `${fmt(gap)} a month short of your ${fmt(household.spendingTarget)} goal` : `Meets your ${fmt(household.spendingTarget)} goal`}</div>;
+                })()}
+                <Sources row={selected} />
+                {selected.householdClawback > 1 && <p className="rl-flag">OAS taken back: {fmt(selected.householdClawback / 12)}/mo</p>}
+                <label className="rl-today"><input type="checkbox" checked={today} onChange={(e) => setToday(e.target.checked)} /> Show all amounts in today's dollars</label>
+              </div>
+              <div className="rl-stack">
+                <div className="rl-card-box">
+                  <h2>Income over time</h2>
+                  <ResponsiveContainer width="100%" height={300}>
+                  <LineChart data={chartData} margin={{ left: -10, right: 10 }}>
+                    <CartesianGrid stroke="#e6eaf2" vertical={false} />
+                    <XAxis dataKey="year" tick={{ fontSize: 12, fill: "#566179" }} minTickGap={28} />
+                    <YAxis tick={{ fontSize: 12, fill: "#566179" }} tickFormatter={(v) => `$${Math.round(v / 1000)}k`} />
+                    <Tooltip formatter={(v) => fmt(v)} contentStyle={{ fontSize: 13, borderRadius: 8, border: "1px solid #d3dae6" }} />
+                    <Legend wrapperStyle={{ fontSize: 13 }} />
+                    <Line type="monotone" dataKey="Income before tax" stroke="#8a9bb8" strokeDasharray="4 3" dot={false} strokeWidth={1.5} isAnimationActive={false} />
+                    <Line type="monotone" dataKey="Take-home each month" stroke="#1d5fd0" dot={false} strokeWidth={3} isAnimationActive={false} />
+                  </LineChart>
+                </ResponsiveContainer>
+                </div>
+                <div className="rl-card-box">
+                  <h2>What you can do</h2>
+                  {strategies.slice(0, 3).map((t) => <details key={t.title}><summary>{t.title}</summary><p>{t.numbers}</p></details>)}
+                </div>
               </div>
             </div>
           </section>
 
+          <details className="rl-more"><summary>Details</summary>
           <section className="rl-tile light">
             <div className="rl-tile-inner narrow">
               {household.spendingTarget > 0 && (() => {
@@ -958,26 +995,6 @@ export default function RetirementLedger() {
               {household.splittingEnabled && household.splitMode === "manual" && savedSplitPlan < potentialPlan - 500 && (
                 <div className="rl-callout">You chose the split yourself. Letting the app pick the best split each year could save about <strong>{fmt(potentialPlan - savedSplitPlan)}</strong> more.</div>
               )}
-            </div>
-          </section>
-
-          <section className="rl-tile parch">
-            <div className="rl-tile-inner">
-              <h2 className="rl-display-md center-text">Monthly income over the years</h2>
-              <p className="rl-lead center-text">{today ? "In today's dollars" : "In the dollars of each year"}. Take-home is after tax.</p>
-              <div className="rl-panel rl-block">
-                <ResponsiveContainer width="100%" height={300}>
-                  <LineChart data={chartData} margin={{ left: -10, right: 10 }}>
-                    <CartesianGrid stroke="#e6eaf2" vertical={false} />
-                    <XAxis dataKey="year" tick={{ fontSize: 12, fill: "#566179" }} minTickGap={28} />
-                    <YAxis tick={{ fontSize: 12, fill: "#566179" }} tickFormatter={(v) => `$${Math.round(v / 1000)}k`} />
-                    <Tooltip formatter={(v) => fmt(v)} contentStyle={{ fontSize: 13, borderRadius: 8, border: "1px solid #d3dae6" }} />
-                    <Legend wrapperStyle={{ fontSize: 13 }} />
-                    <Line type="monotone" dataKey="Income before tax" stroke="#8a9bb8" strokeDasharray="4 3" dot={false} strokeWidth={1.5} isAnimationActive={false} />
-                    <Line type="monotone" dataKey="Take-home each month" stroke="#1d5fd0" dot={false} strokeWidth={3} isAnimationActive={false} />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
             </div>
           </section>
 
@@ -1045,6 +1062,7 @@ export default function RetirementLedger() {
               </div>
             </div>
           </section>
+          </details>
         </>
       )}
 
@@ -1135,236 +1153,111 @@ export default function RetirementLedger() {
         </details>
       )}
 
-      <footer className="rl-footer">
-        <div className="rl-tile-inner">
-          These are estimates using 2026 federal and BC rules. Rates change over time. This tool is for planning only. It is not tax or financial advice.
-        </div>
-      </footer>
+      <footer className="rl-footer">Estimates only, using 2026 rates. Not financial advice.</footer>
     </div>
   );
 }
 
 /* ---------------------------- Styles (NerdWallet design system tokens, colourful) ---------------------------- */
 const CSS = `
-@import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700&display=swap');
-.rl-root {
-  --brand: #1d5fd0; --deep: #174da8; --navy: #0f2a52; --pale: #e8f0fd; 
-  --tint50: #f5f8fe; --tint100: #edf3fd; --tint200: #cfdcf3; --soft: #f5f7fa;
-  --hair: #e6eaf2; --hair2: #d3dae6; --ink: #111a2b; --body: #37425a; --muted: #566179; --link: #1d5fd0; --info: #5b84c4; --red: #c22f2f;
-  font-family: "Gotham", "Montserrat", system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-size: 16px; font-weight: 400; line-height: 1.55; color: var(--body); background: #fff;
-  font-variant-numeric: tabular-nums; min-height: 100%; overflow-x: hidden;
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap');
+.rl-root{--a:#4f46e5;--ink:#0f1222;--mut:#5b6075;--line:#e6e7ef;--bg:#f6f6fb;font-family:"Plus Jakarta Sans",system-ui,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh;font-variant-numeric:tabular-nums;overflow-x:hidden}
+.rl-root *{box-sizing:border-box}
+.rl-root button{font:inherit;font-weight:600;cursor:pointer}
+.rl-root button:disabled{opacity:.4}
+.rl-root :focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
+.rl-hint,.rl-lead,.rl-desc,.rl-toggle-desc,.rl-card-simple,.rl-fine{display:none}
+.rl-nav{position:fixed;inset:0 auto 0 0;width:200px;background:var(--ink);color:#fff;z-index:30}
+.rl-nav-inner,.rl-nav-links{display:flex;flex-direction:column;gap:8px}
+.rl-nav-inner{height:100%;padding:24px 14px}
+.rl-nav-links{flex:1;margin-top:16px}
+.rl-brand{font-size:24px;font-weight:800;padding:0 12px}
+.rl-nav-link,.rl-nav-reset{min-height:48px;padding:0 14px;border:0;border-radius:12px;background:none;color:#fff;text-align:left}
+.rl-nav-link.active{background:var(--a)}
+.rl-tile,.rl-more,.rl-footer{margin-left:200px}
+.rl-tile{padding:24px}
+.rl-more .rl-tile{margin:0;padding:12px 0}
+.rl-tile-inner{max-width:1100px;margin:0 auto}
+.rl-plan{display:grid;grid-template-columns:150px minmax(0,1fr) 290px;gap:20px;align-items:start}
+.rl-results{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:20px;align-items:start}
+.rl-stack,.rl-stepper,.rl-cards{display:flex;flex-direction:column;gap:16px}
+.rl-card-box,.rl-panel,.rl-card{background:#fff;border-radius:24px;box-shadow:0 8px 30px rgba(15,18,34,.06);min-width:0}
+.rl-card-box,.rl-block,.rl-card{padding:24px}
+.rl-panel{overflow:hidden}
+.rl-results>.rl-card-box{background:var(--a);color:#fff}
+.rl-big{font-size:68px;font-weight:800;line-height:1.1;letter-spacing:-.02em}
+.rl-big-sm{font-size:32px}
+.rl-short,.rl-ok{display:inline-block;margin-top:8px;padding:6px 14px;border-radius:99px;background:#fde68a;color:#422006;font-weight:600}
+.rl-ok{background:#bbf7d0;color:#052e16}
+.rl-results .rl-flag{color:#fecaca}
+.rl-results .rl-bar{background:#fff;padding:3px}
+.rl-bar{display:flex;gap:2px;height:24px;border-radius:99px;overflow:hidden;margin:20px 0 12px}
+.rl-src div{display:flex;justify-content:space-between;gap:12px;padding:6px 0}
+.rl-src i{display:inline-block;width:10px;height:10px;border-radius:99px;margin-right:8px;box-shadow:0 0 0 2px #fff}
+.rl-card-box h2,.rl-display-md,.rl-display,.rl-tagline,.rl-card-title{font-size:18px;font-weight:800;margin:0 0 12px}
+.rl-card-box summary,.rl-more>summary{min-height:48px;cursor:pointer;font-weight:600;display:flex;align-items:center;justify-content:space-between}
+.rl-card-box summary::after,.rl-more>summary::after{content:"+";font-size:22px}
+.rl-card-box details[open]>summary::after,.rl-more[open]>summary::after{content:"–"}
+.rl-more{padding:0 24px;max-width:1148px}
+.rl-more>summary{background:#fff;border-radius:16px;padding:0 20px;margin-bottom:8px}
+.rl-stepper button{min-height:48px;padding:0 14px;text-align:left;border:0;border-radius:14px;background:none;color:var(--mut)}
+.rl-stepper button.active{background:#fff;color:var(--a)}
+.rl-step-nav{display:flex;justify-content:space-between;margin-top:16px}
+.rl-btn-primary,.rl-btn-secondary{min-height:48px;padding:0 28px;border-radius:99px;border:0;background:var(--a);color:#fff}
+.rl-btn-secondary{background:#fff;color:var(--ink)}
+.rl-acc-head{width:100%;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;min-height:56px;padding:12px 24px;border:0;background:none;color:var(--ink);text-align:left}
+.rl-acc-2{border-top:1px solid var(--line)}
+.rl-acc-1>.rl-acc-head .rl-acc-title{font-size:20px;font-weight:800}
+.rl-acc-summary{margin-left:auto;font-size:13px;font-weight:400;color:var(--mut)}
+.rl-chev::after{content:"+";font-size:20px;color:var(--a)}
+.rl-chev.up::after{content:"–"}
+.rl-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding:8px 24px 24px}
+.rl-field{display:flex;flex-direction:column;justify-content:flex-end;gap:6px}
+.rl-field-wide{grid-column:1/-1}
+.rl-field-label{font-size:13px;font-weight:600;color:var(--mut)}
+.rl-field-input{display:flex;align-items:center;gap:4px;height:52px;padding:0 14px;border-radius:14px;background:var(--bg);color:var(--mut)}
+.rl-field-input:focus-within{box-shadow:0 0 0 2px var(--a)}
+.rl-field-input input{width:100%;height:100%;border:0;outline:0;background:none;font:600 17px inherit;font-family:inherit;color:var(--ink)}
+.rl-cpp-mode{display:flex;flex-wrap:wrap;gap:8px}
+.rl-mode-btn{min-height:44px;padding:0 16px;border:0;border-radius:99px;background:var(--bg);color:var(--ink)}
+.rl-mode-btn.active{background:var(--ink);color:#fff}
+.rl-note,.rl-callout{background:#eeedfd;border-radius:14px;padding:12px 16px;font-size:14px;line-height:1.5}
+.rl-toggle-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 24px;border-top:1px solid var(--line);font-weight:600}
+.rl-sub{padding:0 24px 16px}
+.rl-switch{position:relative;width:52px;height:44px;flex-shrink:0}
+.rl-switch input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;z-index:1;cursor:pointer}
+.rl-slider{position:absolute;inset:7px 0;border-radius:99px;background:#c9cbd8}
+.rl-slider::before{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:99px;background:#fff}
+input:checked+.rl-slider{background:var(--a)}
+input:checked+.rl-slider::before{left:25px}
+input:focus-visible+.rl-slider{outline:3px solid #f59e0b}
+.rl-year-picker{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:16px;font-size:14px}
+.rl-year-picker input{flex:1;min-height:44px;accent-color:#f59e0b}
+.rl-today{display:flex;align-items:center;gap:8px;min-height:44px;font-size:14px}
+.rl-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:16px;margin-top:16px;overflow-x:auto}
+.rl-table{width:100%;border-collapse:collapse;font-size:14px}
+.rl-table th,.rl-table td{padding:10px 8px;text-align:right;border-bottom:1px solid var(--line)}
+.rl-table th:first-child,.rl-table td:first-child{text-align:left}
+.rl-total td{font-weight:800}
+.rl-row,.rl-row-sel{cursor:pointer}
+.rl-row-sel td{background:#eeedfd}
+.rl-scroll{max-height:70vh;overflow:auto}
+.rl-flag{color:#b91c1c;font-weight:600}
+.rl-split{color:var(--a)}
+.rl-hero-number{font-size:40px;font-weight:800}
+.rl-footer{padding:24px;text-align:center;font-size:13px;color:var(--mut)}
+@media(max-width:900px){
+.rl-nav{position:static;width:auto}
+.rl-nav-inner{flex-direction:row;align-items:center;justify-content:space-between;padding:10px 14px}
+.rl-nav-links{position:fixed;flex-direction:row;left:0;right:0;bottom:0;margin:0;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));background:var(--ink);z-index:40}
+.rl-nav-link{flex:1;text-align:center}
+.rl-tile,.rl-more,.rl-footer{margin-left:0}
+.rl-tile{padding:12px}
+.rl-more{padding:0 12px}
+.rl-footer{padding-bottom:100px}
+.rl-plan,.rl-results{grid-template-columns:minmax(0,1fr)}
+.rl-stepper{flex-direction:row;flex-wrap:wrap}
+.rl-big{font-size:48px}
 }
-.rl-root * { box-sizing: border-box; }
-.rl-root strong { font-weight: 600; color: var(--ink); }
-.rl-root button { font-family: inherit; }
-.rl-root button:focus-visible, .rl-root input:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) { .rl-root * { transition: none !important; } }
-
-/* top bar: white, green wordmark, green underline on the current page */
-.rl-nav { background: #fff; border-bottom: 1px solid var(--hair2); position: sticky; top: 0; z-index: 30; }
-.rl-nav-inner { max-width: 1240px; margin: 0 auto; height: 60px; padding: 0 20px; display: flex; align-items: center; gap: 24px; }
-.rl-brand { color: var(--brand); font-size: 20px; font-weight: 600; white-space: nowrap; }
-.rl-nav-links { display: flex; gap: 4px; flex: 1; overflow-x: auto; }
-.rl-nav-link { font-size: 14px; font-weight: 600; color: var(--ink); background: none; border: none; border-bottom: 3px solid transparent; cursor: pointer; padding: 0 14px; min-height: 60px; white-space: nowrap; }
-.rl-nav-link:hover { color: var(--brand); }
-.rl-nav-link.active { color: var(--brand); border-bottom-color: var(--brand); }
-.rl-nav-reset { font-size: 14px; font-weight: 600; color: var(--brand); background: #fff; border: 1px solid var(--hair2); border-radius: 8px; padding: 10px 16px; min-height: 44px; cursor: pointer; }
-
-/* mint live bar */
-.rl-subnav { position: sticky; top: 60px; z-index: 29; background: var(--tint100); border-bottom: 1px solid var(--tint200); }
-.rl-subnav-inner { max-width: 1240px; margin: 0 auto; min-height: 48px; padding: 6px 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.rl-subnav-title { font-size: 16px; font-weight: 600; color: var(--navy); }
-.rl-subnav-live { display: flex; gap: 24px; font-size: 14px; color: var(--body); }
-@media (max-width: 640px) { .rl-hide-sm { display: none; } }
-
-/* bands: green hero, then light canvas, mint and soft grey in turn */
-.rl-tile { padding: 64px 0; }
-@media (max-width: 640px) { .rl-tile { padding: 40px 0; } }
-.rl-tile.light { background: #fff; }
-.rl-tile.parch { background: var(--soft); }
-.rl-tile.dark { background: var(--brand); color: #fff; }
-.rl-tile-inner { max-width: 1240px; margin: 0 auto; padding: 0 20px; }
-.rl-tile-inner.narrow { max-width: 860px; }
-.rl-tile-inner.center, .center-text { text-align: center; }
-.rl-tile-inner.center .rl-lead { margin-left: auto; margin-right: auto; }
-
-.rl-display { font-size: 48px; font-weight: 600; line-height: 1.15; margin: 0 0 16px; color: var(--ink); }
-.rl-display.on-dark { color: #fff; }
-.rl-display-md { font-size: 32px; font-weight: 600; line-height: 1.2; margin: 0 0 12px; color: var(--ink); }
-@media (max-width: 640px) { .rl-display { font-size: 32px; } .rl-display-md { font-size: 26px; } }
-.rl-tagline { font-size: 20px; font-weight: 600; line-height: 1.3; margin: 0 0 12px; color: var(--ink); }
-.rl-lead { font-size: 18px; line-height: 1.5; color: var(--body); max-width: 720px; margin: 0 0 24px; }
-.rl-lead.on-dark { color: #fff; }
-.rl-desc { font-size: 14px; line-height: 1.5; color: var(--body); margin: 0 0 12px; }
-
-.rl-cta-row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
-.rl-btn-primary { font-size: 14px; font-weight: 600; color: #fff; background: var(--brand); border: none; border-radius: 2px; padding: 16px 28px; min-height: 48px; cursor: pointer; }
-.rl-btn-primary:hover { background: var(--deep); }
-.rl-btn-secondary { font-size: 14px; font-weight: 600; color: var(--brand); background: #fff; border: 1px solid var(--hair2); border-radius: 8px; padding: 14px 20px; min-height: 48px; cursor: pointer; }
-.rl-btn-secondary:hover { background: var(--tint50); }
-
-/* steps */
-.rl-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 40px; text-align: left; }
-@media (max-width: 760px) { .rl-steps { grid-template-columns: 1fr; } }
-.rl-step { display: flex; gap: 14px; background: var(--tint50); border: 1px solid var(--tint200); border-radius: 16px; padding: 18px 20px; font-size: 14px; line-height: 1.45; color: var(--body); }
-.rl-step strong { font-size: 16px; }
-.rl-step-n { width: 34px; height: 34px; border-radius: 9999px; background: var(--brand); color: #fff; font-weight: 600; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-
-/* panels and accordions */
-.rl-panel { background: #fff; border: 1px solid var(--hair2); border-radius: 8px; overflow: hidden; text-align: left; }
-.rl-block { padding: 24px; }
-.rl-two { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 24px; align-items: start; }
-@media (max-width: 900px) { .rl-two { grid-template-columns: 1fr; } }
-.rl-acc-head { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; color: var(--ink); background: none; border: none; cursor: pointer; padding: 14px 24px; min-height: 52px; }
-.rl-acc-head:hover { background: var(--tint50); }
-.rl-acc-1 > .rl-acc-head { padding: 20px 24px; background: var(--tint50); }
-.rl-acc-1 > .rl-acc-head .rl-acc-title { font-size: 20px; font-weight: 600; }
-.rl-acc-2 { border-top: 1px solid var(--hair); }
-.rl-acc-2 > .rl-acc-head .rl-acc-title { font-size: 16px; font-weight: 600; }
-.rl-acc-title { flex-shrink: 0; }
-.rl-acc-summary { flex: 1 1 100%; order: 3; text-align: left; font-size: 14px; color: var(--muted); }
-.rl-acc-head .rl-chev:last-child { margin-left: auto; }
-.rl-acc-summary + .rl-chev { margin-left: 0; }
-.rl-chev { width: 8px; height: 8px; border-right: 3px solid var(--brand); border-bottom: 3px solid var(--brand); transform: rotate(45deg); margin: 0 4px 3px 4px; transition: transform .2s; flex-shrink: 0; }
-.rl-chev.up { transform: rotate(225deg); margin-top: 6px; }
-.rl-acc-body { padding-bottom: 8px; }
-.rl-acc-1 > .rl-acc-body { border-top: 1px solid var(--tint200); }
-
-/* form */
-.rl-form-grid { padding: 8px 24px 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-@media (max-width: 560px) { .rl-form-grid { grid-template-columns: 1fr; } }
-.rl-field { display: flex; flex-direction: column; gap: 6px; }
-.rl-field-wide { grid-column: 1 / -1; }
-.rl-field-label { font-size: 14px; font-weight: 600; color: var(--ink); }
-.rl-hint { font-size: 12px; color: var(--muted); line-height: 1.4; }
-.rl-field-input { display: flex; align-items: center; border: 1px solid var(--hair2); border-radius: 2px; background: #fff; padding: 0 14px; height: 48px; }
-.rl-field-input:focus-within { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
-.rl-field-input input { border: none; background: none; outline: none; width: 100%; height: 100%; font-family: inherit; font-size: 16px; font-weight: 600; color: var(--ink); }
-.rl-field-input input:focus-visible { outline: none; }
-.rl-prefix, .rl-suffix { color: var(--muted); font-size: 14px; }
-.rl-note { font-size: 14px; color: var(--body); line-height: 1.5; background: var(--pale); border-radius: 8px; padding: 12px 16px; }
-.rl-cpp-mode { display: flex; gap: 8px; flex-wrap: wrap; }
-.rl-mode-btn { font-size: 14px; font-weight: 600; padding: 10px 18px; min-height: 44px; border-radius: 8px; border: 1px solid var(--hair2); background: #fff; color: var(--brand); cursor: pointer; }
-.rl-mode-btn.active { background: var(--brand); color: #fff; border-color: var(--brand); }
-.rl-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px; border-top: 1px solid var(--hair); }
-.rl-toggle-label { font-size: 16px; font-weight: 600; color: var(--ink); }
-.rl-toggle-desc { font-size: 14px; color: var(--muted); margin-top: 2px; line-height: 1.45; max-width: 560px; }
-.rl-sub { padding: 0 24px 16px; }
-.rl-switch { position: relative; width: 52px; height: 30px; flex-shrink: 0; }
-.rl-switch input { opacity: 0; width: 100%; height: 100%; position: absolute; inset: 0; margin: 0; cursor: pointer; z-index: 1; }
-.rl-slider { position: absolute; inset: 0; background: var(--hair2); border-radius: 9999px; transition: .2s; }
-.rl-slider:before { content: ""; position: absolute; width: 24px; height: 24px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .2s; }
-input:checked + .rl-slider { background: var(--brand); }
-input:checked + .rl-slider:before { transform: translateX(22px); }
-input:focus-visible + .rl-slider { outline: 2px solid var(--link); outline-offset: 2px; }
-input[type=range] { accent-color: #1d5fd0; }
-.rl-tile.dark input[type=range] { accent-color: #cfe0ff; }
-.rl-year-picker { display: flex; align-items: center; gap: 12px; margin: 0 auto 28px; max-width: 640px; }
-.rl-year-picker input[type=range] { flex: 1; min-height: 44px; }
-.rl-year-label { font-size: 14px; font-weight: 600; }
-.rl-year-val { font-size: 14px; font-weight: 600; min-width: 150px; text-align: right; }
-.rl-tile.dark .rl-year-val, .rl-tile.dark .rl-year-label { color: #fff; }
-.rl-tile-inner.narrow .rl-year-picker { margin-left: 0; max-width: none; }
-
-/* summary hero */
-.rl-hero-label { font-size: 18px; font-weight: 600; color: var(--pale); }
-.rl-hero-number { font-size: 76px; font-weight: 600; line-height: 1.05; margin: 8px 0 12px; color: #fff; }
-.rl-hero-number.sky { color: var(--pale); }
-.rl-hero-unit { font-size: 26px; font-weight: 400; color: #fff; }
-@media (max-width: 640px) { .rl-hero-number { font-size: 48px; } .rl-hero-unit { font-size: 18px; } }
-.rl-minis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin: 40px auto 0; max-width: 960px; }
-@media (max-width: 760px) { .rl-minis { grid-template-columns: repeat(2, 1fr); } }
-.rl-mini { background: var(--deep); border-radius: 8px; padding: 18px 16px; text-align: left; }
-.rl-mini-label { font-size: 13px; color: #fff; margin-bottom: 4px; opacity: .9; }
-.rl-mini-value { font-size: 26px; font-weight: 600; line-height: 1.2; color: #fff; }
-.rl-mini-value.sky { color: var(--pale); }
-
-/* tables */
-.rl-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.rl-table th { text-align: right; font-weight: 600; font-size: 12px; color: var(--body); padding: 10px 12px; border-bottom: 1px solid var(--hair2); }
-.rl-table th:first-child, .rl-table td:first-child { text-align: left; }
-.rl-table td { text-align: right; padding: 12px; border-bottom: 1px solid var(--hair); font-weight: 600; }
-.rl-table td:first-child { font-weight: 400; }
-.rl-table tr.rl-total td { font-weight: 600; color: var(--ink); background: var(--pale); border-bottom: none; }
-.rl-row { cursor: pointer; }
-.rl-row:hover td { background: var(--tint50); }
-.rl-row-sel td { background: var(--tint100); cursor: pointer; }
-.rl-scroll { max-height: 560px; overflow: auto; border: 1px solid var(--hair2); border-radius: 8px; }
-.rl-scroll .rl-table th { position: sticky; top: 0; background: #fff; }
-.rl-flag { color: var(--red); font-weight: 600; }
-.rl-split { color: var(--brand); font-weight: 600; }
-.rl-callout { background: var(--pale); border-radius: 8px; padding: 16px 20px; margin-top: 24px; font-size: 16px; color: var(--ink); }
-
-/* strategy cards, coloured by tone */
-.rl-cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 24px; }
-@media (max-width: 900px) { .rl-cards { grid-template-columns: 1fr; } }
-.rl-card { background: #fff; border: 1px solid var(--hair2); border-top: 6px solid var(--link); border-radius: 8px; padding: 24px 28px 28px; }
-.rl-card.tone-good { border-top-color: var(--brand); background: var(--tint50); }
-.rl-card.tone-look { border-top-color: var(--info); }
-.rl-card.tone-heads { border-top-color: var(--red); }
-.rl-card-tag { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
-.rl-card-tag.tone-good { color: var(--brand); }
-.rl-card-tag.tone-look { color: var(--link); }
-.rl-card-tag.tone-heads { color: var(--red); }
-.rl-card-title { font-size: 22px; font-weight: 600; line-height: 1.3; margin: 0 0 12px; color: var(--ink); }
-.rl-card-simple { margin: 0 0 14px; font-size: 16px; line-height: 1.55; }
-.rl-card-numbers { margin: 0 0 14px; font-size: 16px; font-weight: 600; color: var(--ink); line-height: 1.4; background: var(--pale); border-radius: 8px; padding: 12px 16px; }
-.rl-card-todo { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.65; }
-.rl-fine { font-size: 12px; color: var(--muted); margin: 32px 0 0; }
-.rl-acc-title { flex-shrink: 1; min-width: 0; }
-.rl-acc-summary { min-width: 0; }
-@media (max-width: 760px) {
-  .rl-nav-inner { height: 52px; padding: 0 16px; justify-content: space-between; gap: 12px; }
-  .rl-brand { font-size: 17px; overflow: hidden; text-overflow: ellipsis; }
-  .rl-nav-links { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; gap: 0; background: #fff; border-top: 1px solid var(--hair2); padding-bottom: env(safe-area-inset-bottom, 0px); }
-  .rl-nav-link { flex: 1; min-height: 56px; padding: 0 4px; font-size: 13px; white-space: normal; border-bottom: none; border-top: 3px solid transparent; }
-  .rl-nav-link.active { border-top-color: var(--brand); }
-  .rl-subnav { top: 52px; }
-  .rl-subnav-inner { padding: 6px 16px; }
-  .rl-tile { padding: 24px 0; }
-  .rl-tile-inner { padding: 0 12px; }
-  .rl-steps { display: none; }
-  .rl-cta-row button { flex: 1 1 140px; }
-  .rl-cta-row .rl-btn-primary { flex-basis: 100%; }
-  .rl-acc-head, .rl-acc-1 > .rl-acc-head { padding: 14px 16px; flex-wrap: wrap; row-gap: 2px; }
-  .rl-acc-title { flex: 1; }
-  .rl-acc-summary { order: 3; flex-basis: 100%; text-align: left; white-space: normal; }
-  .rl-acc-summary + .rl-chev { margin-left: auto; }
-  .rl-form-grid, .rl-toggle-row { padding-left: 16px; padding-right: 16px; }
-  .rl-block { padding: 16px 12px; }
-  .rl-card { padding: 20px 16px; }
-  .rl-year-picker { flex-wrap: wrap; row-gap: 0; }
-  .rl-year-val { flex-basis: 100%; text-align: center; }
-  .rl-table td, .rl-table th { padding-left: 8px; padding-right: 8px; }
-  .rl-scroll { max-height: 70vh; }
-  .rl-scroll td, .rl-scroll th { white-space: nowrap; }
-  .rl-footer { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
-}
-.rl-scroll td:first-child { position: sticky; left: 0; background: #fff; }
-.rl-scroll th:first-child { left: 0; z-index: 2; }
-.rl-scroll .rl-row-sel td:first-child { background: var(--tint100); }
-.rl-footer { background: var(--navy); padding: 40px 0 56px; font-size: 13px; color: #fff; line-height: 1.5; text-align: center; }
-/* blue theme: quiet surfaces, one strong band for take-home pay */
-.rl-tile.dark { background: var(--navy); }
-.rl-mini { background: #1b3b6d; }
-.rl-hero-label, .rl-hero-number.sky, .rl-mini-value.sky { color: #a9c7ff; }
-.rl-card, .rl-card.tone-good, .rl-card.tone-look, .rl-card.tone-heads { border-top: 1px solid var(--hair2); background: #fff; }
-.rl-card-numbers { font-weight: 400; }
-.rl-btn-primary, .rl-btn-secondary, .rl-field-input { border-radius: 8px; }
-.rl-panel, .rl-card, .rl-step { border-radius: 12px; }
-.rl-switch { height: 44px; }
-.rl-slider { top: 7px; bottom: 7px; }
-.rl-hint { font-size: 13px; }
-.rl-row:focus-visible td { background: var(--tint100); }
-.rl-row:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
-.rl-more { border-top: 1px solid var(--hair2); }
-.rl-more > summary { cursor: pointer; font-size: 20px; font-weight: 600; color: var(--ink); max-width: 1240px; margin: 0 auto; padding: 18px 20px; }
-.rl-more .rl-tile { padding: 24px 0; }
-.rl-today { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; font-size: 14px; }
-
-.rl-mini-sub { font-size: 12px; color: #cdd7ec; margin-top: 2px; }
-.rl-acc-head { flex-wrap: wrap; row-gap: 2px; }
-.rl-acc-head .rl-chev:last-child { order: 2; }
-.rl-acc-title { order: 1; }
+@media(max-width:560px){.rl-form-grid{grid-template-columns:minmax(0,1fr)}}
 `;
