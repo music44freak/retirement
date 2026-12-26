@@ -2,11 +2,12 @@
 
 A simple planner for a couple retiring in British Columbia. It estimates monthly take-home income and yearly tax from:
 
-- Workplace (defined-benefit) pension
+- Workplace (defined-benefit) pension, entered either as the amount paid when it starts or in today's dollars (grown by an inflation % you choose)
 - CPP (typed in, or estimated from earnings history)
 - OAS, including the recovery tax ("clawback") and the 75+ increase
 - GIS (Guaranteed Income Supplement)
 - RRSP / RRIF with the minimum withdrawal rules
+- TFSA (balance, yearly growth, contributions, withdrawals). It never affects income tax, OAS clawback or GIS
 - Pension income splitting between spouses (automatic best split, or a fixed percent)
 - 2026 federal and BC income tax, with inflation indexing (BC indexing is paused 2027 to 2030)
 
@@ -28,15 +29,6 @@ npm run build    # production build in dist/
 
 ## Not included
 
-Survivor benefits, GST/HST and BC credits, medical and charitable credits, dividends and capital gains, detailed GIS prior-year income treatment, and actual OAS withholding timing / tax instalments.
+Survivor benefits, GST/HST and BC credits, medical and charitable credits, dividends and capital gains, the OAS repayment deduction on the tax return, GIS use of prior-year income, withholding and instalments.
 
 This is a planning tool. It is not tax or financial advice. Have an accountant confirm anything you rely on.
-
-
-## Recent additions
-- Employer pension future-value projection with separate pre-start escalation and post-start indexing assumptions.
-- TFSA balance, annual contributions, growth, projected future value, optional tax-free retirement withdrawals and asset-balance reporting. TFSA withdrawals are excluded from taxable income, OAS recovery, GIS and pension splitting.
-- OAS gross, monthly-equivalent recovery tax and net monthly OAS breakdown.
-
-## Verify before deployment
-This is a planning estimate, not tax software. Confirm all tax/benefit parameters and calculations against current CRA, Service Canada and BC government publications. Run `npm ci`, `npm run build` and `node --test tests/*.test.mjs` before deploying.
