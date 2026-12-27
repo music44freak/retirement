@@ -939,7 +939,7 @@ export default function RetirementLedger() {
                   <LineChart data={chartData} margin={{ left: -10, right: 10 }}>
                     <CartesianGrid stroke="#e6eaf2" vertical={false} />
                     <XAxis dataKey="year" tick={{ fontSize: 12, fill: "#566179" }} minTickGap={28} />
-                    <YAxis tick={{ fontSize: 12, fill: "#566179" }} tickFormatter={(v) => `$${Math.round(v / 1000)}k`} />
+                    <YAxis tick={{ fontSize: 12, fill: "#566179" }} tickFormatter={(v) => `$${+(v / 1000).toFixed(1)}k`} />
                     <Tooltip formatter={(v) => fmt(v)} contentStyle={{ fontSize: 13, borderRadius: 8, border: "1px solid #d3dae6" }} />
                     <Legend wrapperStyle={{ fontSize: 13 }} />
                     <Line type="monotone" dataKey="Income before tax" stroke="#8a9bb8" strokeDasharray="4 3" dot={false} strokeWidth={1.5} isAnimationActive={false} />
@@ -949,6 +949,7 @@ export default function RetirementLedger() {
                 </div>
                 <div className="rl-panel rl-block">
                   <h3 className="rl-tagline">RRSP and TFSA savings</h3>
+                  {savingsData.some((d) => d["RRSP / RRIF"] + d.TFSA > 0) ? (
                   <ResponsiveContainer width="100%" height={300}>
                     <LineChart data={savingsData} margin={{ left: -10, right: 10 }}>
                       <CartesianGrid stroke="#e6eaf2" vertical={false} />
@@ -960,6 +961,9 @@ export default function RetirementLedger() {
                       <Line type="monotone" dataKey="TFSA" stroke="#12a05c" dot={false} strokeWidth={3} isAnimationActive={false} />
                     </LineChart>
                   </ResponsiveContainer>
+                  ) : (
+                    <div className="rl-empty"><p>No RRSP or TFSA savings entered yet.</p><button type="button" className="rl-btn-secondary" onClick={() => go("inputs")}>Add savings</button></div>
+                  )}
                 </div>
               </div>
               <div className="rl-two rl-row2">
@@ -1031,7 +1035,8 @@ export default function RetirementLedger() {
             </div>
           </section>
           <section className="rl-tile light">
-            <div className="rl-tile-inner narrow">
+            <div className="rl-tile-inner">
+              <div className="rl-panel rl-block">
               {household.spendingTarget > 0 && (() => {
                 const row = rows.find((x) => x.s1.age >= s1.retireAge && x.s2.age >= s2.retireAge);
                 if (!row) return null;
@@ -1062,6 +1067,7 @@ export default function RetirementLedger() {
               {household.splittingEnabled && household.splitMode === "manual" && savedSplitPlan < potentialPlan - 500 && (
                 <div className="rl-callout">You chose the split yourself. Letting the app pick the best split each year could save about <strong>{fmt(potentialPlan - savedSplitPlan)}</strong> more.</div>
               )}
+              </div>
             </div>
           </section>
 
@@ -1386,4 +1392,25 @@ input[type=range] { accent-color: #1d5fd0; }
 .rl-info { font-size: 13px; color: var(--muted); margin-top: 8px; }
 .rl-info > summary { cursor: pointer; color: var(--link); }
 .rl-tile.dark input[type=range] { accent-color: #1d5fd0; }
+/* blue accents */
+.rl-root { background: #f4f7fd; }
+.rl-nav { border-top: 3px solid var(--brand); }
+.rl-subnav { background: var(--pale); border-bottom-color: var(--tint200); }
+.rl-tile.dark .rl-tile-inner { max-width: 1200px; margin: 0 auto; padding: 0; }
+.rl-tile.dark { padding: 16px 20px 0; }
+.rl-tile.dark .rl-tile-inner { background: linear-gradient(135deg, var(--navy), var(--brand)); border-radius: 14px; padding: 20px; color: #fff; }
+.rl-tile.dark .rl-year-val, .rl-tile.dark .rl-year-label, .rl-tile.dark .rl-hero-label, .rl-tile.dark .rl-lead.on-dark { color: #dbe7ff; }
+.rl-tile.dark .rl-hero-number, .rl-tile.dark .rl-hero-unit { color: #fff; }
+.rl-tile.dark input[type=range], .rl-tile.dark .rl-today input { accent-color: #a9c7ff; }
+.rl-tile.dark button:focus-visible, .rl-tile.dark input:focus-visible { outline-color: #fff; }
+.rl-mini { border-color: transparent; }
+.rl-panel { border-color: var(--tint200); }
+.rl-block > .rl-tagline, .rl-display-md { color: var(--deep); }
+.rl-table th { color: var(--deep); background: var(--tint100); }
+.rl-table tr.rl-total td { background: var(--pale); color: var(--navy); }
+.rl-empty { min-height: 260px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--muted); }
+.rl-more { border: 1px solid var(--tint200); border-radius: 10px; background: #fff; max-width: 1200px; margin: 12px auto; }
+.rl-more > summary { color: var(--deep); padding: 14px 20px; }
+@media (max-width: 1240px) { .rl-more { margin-left: 20px; margin-right: 20px; } }
+@media (max-width: 760px) { .rl-tile.dark { padding: 12px 12px 0; } .rl-more { margin-left: 12px; margin-right: 12px; } }
 `;
