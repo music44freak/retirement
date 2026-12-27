@@ -236,7 +236,7 @@ function TfsaResults({ s, infl }) {
       {s.tfsaBalance > 0 || s.tfsaMonthlyContribution > 0
         ? <>Expected at retirement ({p.n} years away): <strong>{fmt(p.balance)}</strong>, or {fmt(p.balanceToday)} in today's dollars. </>
         : <>Enter a balance or a monthly amount to see what your TFSA could grow to. </>}
-      A TFSA has <strong>no effect on your income tax</strong>, OAS clawback or GIS. Money taken out is simply added to what you take home.
+      TFSA money is tax-free.
     </div>
   );
 }
@@ -493,6 +493,10 @@ const Switch = ({ checked, onChange, label }) => (
   </label>
 );
 
+const Info = ({ label = "Learn more", children }) => (
+  <details className="rl-info"><summary>{label}</summary><div>{children}</div></details>
+);
+
 // Collapsible section; open state is kept in the parent so it survives page changes
 function Section({ id, title, summary, open, setOpen, level = 1, children }) {
   const isOpen = open[id] ?? (level === 1 || id.endsWith("-about") || id.endsWith("-rrsp"));
@@ -544,7 +548,7 @@ function SpousePanel({ prefix, spouse, setSpouse, open, setOpen, infl }) {
           <Field label="Age today" unit="age" value={spouse.currentAge} onChange={upd("currentAge")} />
           <Field label="Plan to live to" unit="age" value={spouse.lifeExpectancy} onChange={upd("lifeExpectancy")} />
           <Field label="Retire at age" unit="age" value={spouse.retireAge} onChange={upd("retireAge")} />
-          <Field label="Yearly earnings before tax" unit="$" hint="Used for your CPP estimate and savings rate." value={spouse.salary} onChange={upd("salary")} step={1000} />
+          <Field label="Yearly earnings before tax" unit="$" value={spouse.salary} onChange={upd("salary")} step={1000} />
         </div>
       </Section>
 
@@ -553,12 +557,12 @@ function SpousePanel({ prefix, spouse, setSpouse, open, setOpen, infl }) {
           <div className="rl-field-wide">
             <ModeButtons value={spouse.dbValueBasis} onChange={upd("dbValueBasis")} options={[["future", "Amount when it starts"], ["today", "Amount in today's dollars"]]} />
           </div>
-          <Field label="Monthly pension" unit="$" hint={spouse.dbValueBasis === "today" ? "What your pension statement says you would get if you retired today. Before tax. Leave 0 if none." : "The amount your employer's pension plan will pay each month when it starts. Before tax. Leave 0 if none."} value={spouse.dbPensionMonthly} onChange={upd("dbPensionMonthly")} step={50} />
+          <Field label="Monthly pension" unit="$" hint={spouse.dbValueBasis === "today" ? "Statement amount if you retired today, before tax." : "Monthly amount when it starts, before tax."} value={spouse.dbPensionMonthly} onChange={upd("dbPensionMonthly")} step={50} />
           <Field label="Starts at age" unit="age" value={spouse.dbPensionStartAge} onChange={upd("dbPensionStartAge")} />
           {spouse.dbValueBasis === "today" && (
-            <Field label="Yearly inflation until it starts" unit="%" hint="Prices rise by this much each year. 2.5% is a common guess." value={spouse.dbInflationRate} onChange={upd("dbInflationRate")} step={0.1} />
+            <Field label="Yearly inflation until it starts" unit="%" value={spouse.dbInflationRate} onChange={upd("dbInflationRate")} step={0.1} />
           )}
-          <Field label="Yearly increase once it starts" unit="%" hint="Use 0 if your pension stays the same every year." value={spouse.dbIndexRate} onChange={upd("dbIndexRate")} step={0.1} />
+          <Field label="Yearly increase once it starts" unit="%" hint="0 = no yearly increase" value={spouse.dbIndexRate} onChange={upd("dbIndexRate")} step={0.1} />
           {spouse.dbPensionMonthly > 0 && (
             <div className="rl-field-wide rl-note" aria-live="polite">
               {spouse.dbValueBasis === "today"
@@ -580,18 +584,19 @@ function SpousePanel({ prefix, spouse, setSpouse, open, setOpen, infl }) {
             <>
               <Field label="Earning this much or more since age" unit="age" value={spouse.cppHighEarningSinceAge} onChange={upd("cppHighEarningSinceAge")} min={18} max={65} />
               <div className="rl-field-wide rl-note">
-                Estimated CPP from age {spouse.cppStartAge}: <strong>{fmt(effectiveCppAt65(spouse) * cppAdjust(spouse.cppStartAge))}/mo in today's dollars</strong>. It assumes you earned this much every year since the age above, so it is often high. The average new CPP at 65 is under $900. Use your My Service Canada figure if you can.
+                Estimated CPP: <strong>{fmt(effectiveCppAt65(spouse) * cppAdjust(spouse.cppStartAge))}/mo</strong> (today's dollars)
+                <Info label="How accurate is this?"><p>Often high, as it assumes these earnings every year since that age. The average new CPP at 65 is under $900. Use your My Service Canada figure if you can.</p></Info>
               </div>
             </>
           )}
-          <Field label="Start CPP at age" unit="age" hint="Between 60 and 70. Waiting makes it bigger." value={spouse.cppStartAge} onChange={upd("cppStartAge")} min={60} max={70} />
+          <Field label="Start CPP at age" unit="age" hint="60 to 70" value={spouse.cppStartAge} onChange={upd("cppStartAge")} min={60} max={70} />
         </div>
       </Section>
 
       <Section id={`${prefix}-oas`} title="Old Age Security (OAS, from the government)" summary={sm.oas} {...O}>
         <div className="rl-form-grid">
-          <Field label="Years lived in Canada after age 18" unit="age" hint="40 years or more gets the full amount." value={spouse.oasYearsResidence} onChange={upd("oasYearsResidence")} max={40} />
-          <Field label="Start OAS at age" unit="age" hint="Between 65 and 70. Waiting makes it bigger." value={spouse.oasStartAge} onChange={upd("oasStartAge")} min={65} max={70} />
+          <Field label="Years lived in Canada after age 18" unit="age" hint="40+ = full amount" value={spouse.oasYearsResidence} onChange={upd("oasYearsResidence")} max={40} />
+          <Field label="Start OAS at age" unit="age" hint="65 to 70" value={spouse.oasStartAge} onChange={upd("oasStartAge")} min={65} max={70} />
         </div>
       </Section>
 
@@ -603,16 +608,16 @@ function SpousePanel({ prefix, spouse, setSpouse, open, setOpen, infl }) {
           <Field label="Monthly RRSP income you want (optional)" unit="$" hint="Before tax, today's dollars." value={spouse.rrspTargetMonthly} onChange={upd("rrspTargetMonthly")} step={100} />
           <Field label="Fixed monthly withdrawal (optional)" unit="$" value={spouse.rrspDesiredMonthly} onChange={upd("rrspDesiredMonthly")} step={50} />
           <RrspResults s={spouse} infl={infl} />
-          <div className="rl-field-wide rl-note">An RRSP is a savings account for retirement. The year you turn 71 it turns into a RRIF, and the government makes you take out a minimum amount each year. The app handles that for you. Leave the balance at 0 if you have none.</div>
+          <div className="rl-field-wide"><Info label="What is an RRSP or RRIF?"><p>A retirement savings account. At 71 it becomes a RRIF with a yearly minimum withdrawal, which the app applies for you.</p></Info></div>
         </div>
       </Section>
 
       <Section id={`${prefix}-tfsa`} title="TFSA (tax-free savings)" summary={sm.tfsa} {...O}>
         <div className="rl-form-grid">
           <Field label="Current TFSA balance" unit="$" value={spouse.tfsaBalance} onChange={upd("tfsaBalance")} step={1000} />
-          <Field label="Monthly contribution now" unit="$" hint={`The yearly limit is about ${fmt(TFSA_LIMIT_2026)} each in 2026, plus any room you did not use.`} value={spouse.tfsaMonthlyContribution} onChange={upd("tfsaMonthlyContribution")} step={50} />
+          <Field label="Monthly contribution now" unit="$" hint={`2026 limit: ${fmt(TFSA_LIMIT_2026)} plus unused room`} value={spouse.tfsaMonthlyContribution} onChange={upd("tfsaMonthlyContribution")} step={50} />
           <Field label="Expected rate of return" unit="%" value={spouse.tfsaReturnRate} onChange={upd("tfsaReturnRate")} step={0.25} />
-          <Field label="Monthly amount to take out once retired" unit="$" hint="In today's dollars. It is tax-free and rises with prices." value={spouse.tfsaMonthlyWithdrawal} onChange={upd("tfsaMonthlyWithdrawal")} step={50} />
+          <Field label="Monthly amount to take out once retired" unit="$" hint="Today's dollars" value={spouse.tfsaMonthlyWithdrawal} onChange={upd("tfsaMonthlyWithdrawal")} step={50} />
           <TfsaResults s={spouse} infl={infl} />
         </div>
       </Section>
@@ -632,21 +637,21 @@ function HouseholdPanel({ household, setHousehold, open, setOpen }) {
   return (
     <Section id="hh" title="Household settings" summary={sum} open={open} setOpen={setOpen}>
       <div className="rl-form-grid">
-        <Field label="Yearly price increases (inflation)" unit="%" hint="How much prices rise each year. 2.5% is a common guess." value={household.inflationRate} onChange={set("inflationRate")} step={0.1} />
-        <Field label="Monthly spending you want in retirement" unit="$" hint="After tax, both of you, in today's dollars." value={household.spendingTarget} onChange={set("spendingTarget")} step={100} />
-        <Field label="Yearly rise in the GIS income limit" unit="%" hint="About 2% is typical." value={household.gisIndexRate} onChange={set("gisIndexRate")} step={0.1} />
+        <Field label="Yearly price increases (inflation)" unit="%" value={household.inflationRate} onChange={set("inflationRate")} step={0.1} />
+        <Field label="Monthly spending you want in retirement" unit="$" hint="After tax, both of you" value={household.spendingTarget} onChange={set("spendingTarget")} step={100} />
+        <Field label="Yearly rise in the GIS income limit" unit="%" value={household.gisIndexRate} onChange={set("gisIndexRate")} step={0.1} />
       </div>
       <div className="rl-toggle-row">
         <div>
           <div className="rl-toggle-label">Tax limits rise with prices</div>
-          <div className="rl-toggle-desc">Each year the government raises the income levels where tax goes up. BC has paused this for 2027 to 2030.</div>
+          <div className="rl-toggle-desc">BC pauses this 2027 to 2030.</div>
         </div>
         <Switch label="Tax limits rise with prices" checked={household.indexTax} onChange={set("indexTax")} />
       </div>
       <div className="rl-toggle-row">
         <div>
           <div className="rl-toggle-label">Pension income splitting</div>
-          <div className="rl-toggle-desc">Move part of one person's pension onto the other person's tax return so your family pays less tax in total. The money still goes to the same person.</div>
+          <div className="rl-toggle-desc">Shares pension on tax returns to lower total tax.</div>
         </div>
         <Switch label="Pension income splitting" checked={household.splittingEnabled} onChange={set("splittingEnabled")} />
       </div>
@@ -664,7 +669,7 @@ function HouseholdPanel({ household, setHousehold, open, setOpen }) {
       <div className="rl-toggle-row">
         <div>
           <div className="rl-toggle-label">Guaranteed Income Supplement (GIS)</div>
-          <div className="rl-toggle-desc">GIS is extra tax-free money from the government for seniors with low income. You only get it if your income together is low.</div>
+          <div className="rl-toggle-desc">Tax-free top-up for low-income seniors.</div>
         </div>
         <Switch label="Guaranteed Income Supplement" checked={household.gisEnabled} onChange={set("gisEnabled")} />
       </div>
@@ -914,7 +919,7 @@ export default function RetirementLedger() {
               {yearPicker()}
               <div className="rl-hero-label">You take home</div>
               <div className="rl-hero-number">{fmt(selected.householdNetMonthly)}<span className="rl-hero-unit"> a month</span></div>
-              <p className="rl-lead on-dark">That is {fmt(selected.householdNetAnnual)} a year after {fmt(selected.householdTax)} in income tax, {today ? "in today's dollars" : `in ${selected.year} dollars`}.</p>
+              <p className="rl-lead on-dark">{fmt(selected.householdNetAnnual)} a year after tax</p>
               <label className="rl-today"><input type="checkbox" checked={today} onChange={(e) => setToday(e.target.checked)} /> Show all amounts in today's dollars</label>
               <div className="rl-minis">
                 <div className="rl-mini"><div className="rl-mini-label">Income tax</div><div className="rl-mini-value">{fmt(selected.householdTax)}</div></div>
@@ -925,81 +930,27 @@ export default function RetirementLedger() {
             </div>
           </section>
 
-          <section className="rl-tile light">
-            <div className="rl-tile-inner narrow">
-              {household.spendingTarget > 0 && (() => {
-                const row = rows.find((x) => x.s1.age >= s1.retireAge && x.s2.age >= s2.retireAge);
-                if (!row) return null;
-                const have = row.householdNetMonthly / Math.pow(1 + household.inflationRate / 100, row.y);
-                const gap = household.spendingTarget - have;
-                return <div className="rl-callout" style={{ margin: "0 0 32px" }}>Once you are both retired ({row.year}), take-home is about <strong>{fmt(have)}/mo</strong> in today's dollars. {gap > 0 ? <>That is <strong>{fmt(gap)}/mo short</strong> of what you want to spend.</> : "That covers what you want to spend."}</div>;
-              })()}
-              {[s1, s2].some((x) => (x.rrspBalance > 0 || x.rrspMonthlyContribution > 0) && !(x.rrspDesiredMonthly > 0) && !(x.rrspTargetMonthly > 0)) && (() => {
-                const alt = dollars(runProjection(household, { ...s1, rrifInstead: true }, { ...s2, rrifInstead: true }));
-                const cost = (l) => sumBy(l, (x) => x.householdTax + x.householdClawback);
-                const end = alt[alt.length - 1];
-                return <div className="rl-callout" style={{ margin: "0 0 32px" }}>Emptying the RRSP by 71: <strong>{fmt(cost(view))}</strong> in lifetime tax and OAS taken back. Using RRIF minimums instead: <strong>{fmt(cost(alt))}</strong>, with {fmt(end.s1.balances.rrsp + end.s2.balances.rrsp)} still unspent at the end (its tax is not counted). Emptying early is not always cheaper.</div>;
-              })()}
-              <h2 className="rl-display-md">Money you save</h2>
-              <p className="rl-lead">These are the ways the tax rules keep more money in your pocket.</p>
-              <table className="rl-table">
-                <thead><tr><th></th><th>{selected.year}</th><th>Whole plan</th></tr></thead>
-                <tbody>
-                  <tr><td>Less income tax because of pension splitting</td><td>{fmt(selected.splitTaxSaved)}</td><td>{fmt(planSplitTax)}</td></tr>
-                  <tr><td>OAS you keep because of pension splitting</td><td>{fmt(selected.splitOasKept)}</td><td>{fmt(planOasKept)}</td></tr>
-                  <tr><td>Senior tax credits (age and pension), applied for you</td><td>{fmt(selected.seniorCreditSaved)}</td><td>{fmt(planCredits)}</td></tr>
-                  <tr className="rl-total"><td>Total money saved</td><td>{fmt(savedThisYear)}</td><td>{fmt(savedPlan)}</td></tr>
-                  <tr><td>Extra money from the government (GIS top-up)</td><td>{fmt(selected.householdGis)}</td><td>{fmt(planGis)}</td></tr>
-                </tbody>
-              </table>
-              {!household.splittingEnabled && potentialPlan > 500 && (
-                <div className="rl-callout">Pension splitting is switched off. Turning it on could save you about <strong>{fmt(potentialPlan)}</strong> over your plan.</div>
-              )}
-              {household.splittingEnabled && household.splitMode === "manual" && savedSplitPlan < potentialPlan - 500 && (
-                <div className="rl-callout">You chose the split yourself. Letting the app pick the best split each year could save about <strong>{fmt(potentialPlan - savedSplitPlan)}</strong> more.</div>
-              )}
-            </div>
-          </section>
-
           <section className="rl-tile parch">
             <div className="rl-tile-inner">
-              <h2 className="rl-display-md center-text">Monthly income over the years</h2>
-              <p className="rl-lead center-text">{today ? "In today's dollars" : "In the dollars of each year"}. Take-home is after tax.</p>
-              <div className="rl-panel rl-block">
-                <ResponsiveContainer width="100%" height={300}>
+              <div className="rl-two rl-row2">
+                <div className="rl-panel rl-block">
+                  <h3 className="rl-tagline">Monthly income over the years</h3>
+                  <ResponsiveContainer width="100%" height={300}>
                   <LineChart data={chartData} margin={{ left: -10, right: 10 }}>
                     <CartesianGrid stroke="#e6eaf2" vertical={false} />
                     <XAxis dataKey="year" tick={{ fontSize: 12, fill: "#566179" }} minTickGap={28} />
-                    <YAxis tick={{ fontSize: 12, fill: "#566179" }} tickFormatter={(v) => `$${Math.round(v / 1000)}k`} />
+                    <YAxis tick={{ fontSize: 12, fill: "#566179" }} tickFormatter={(v) => `$${+(v / 1000).toFixed(1)}k`} />
                     <Tooltip formatter={(v) => fmt(v)} contentStyle={{ fontSize: 13, borderRadius: 8, border: "1px solid #d3dae6" }} />
                     <Legend wrapperStyle={{ fontSize: 13 }} />
                     <Line type="monotone" dataKey="Income before tax" stroke="#8a9bb8" strokeDasharray="4 3" dot={false} strokeWidth={1.5} isAnimationActive={false} />
                     <Line type="monotone" dataKey="Take-home each month" stroke="#1d5fd0" dot={false} strokeWidth={3} isAnimationActive={false} />
                   </LineChart>
                 </ResponsiveContainer>
-              </div>
-            </div>
-          </section>
-
-          <section className="rl-tile light">
-            <div className="rl-tile-inner">
-              <h2 className="rl-display-md center-text">Your savings over time</h2>
-              <p className="rl-lead center-text">What your RRSP / RRIF and TFSA could be worth. {today ? "In today's dollars" : "In the dollars of each year"}. Your TFSA never affects your income tax.</p>
-              <div className="rl-two">
-                <div className="rl-panel rl-block">
-                  <h3 className="rl-tagline">Balances at the end of {selected.year}</h3>
-                  <table className="rl-table">
-                    <thead><tr><th></th><th>{s1.name}</th><th>{s2.name}</th><th>Both</th></tr></thead>
-                    <tbody>
-                      <tr><td>RRSP / RRIF</td><td>{fmt(selected.s1.balances.rrsp)}</td><td>{fmt(selected.s2.balances.rrsp)}</td><td>{fmt(selected.s1.balances.rrsp + selected.s2.balances.rrsp)}</td></tr>
-                      <tr><td>TFSA</td><td>{fmt(selected.s1.balances.tfsa)}</td><td>{fmt(selected.s2.balances.tfsa)}</td><td>{fmt(selected.s1.balances.tfsa + selected.s2.balances.tfsa)}</td></tr>
-                      <tr className="rl-total"><td>Total savings</td><td>{fmt(selected.s1.balances.rrsp + selected.s1.balances.tfsa)}</td><td>{fmt(selected.s2.balances.rrsp + selected.s2.balances.tfsa)}</td><td>{fmt(savingsNow)}</td></tr>
-                    </tbody>
-                  </table>
-                  <p className="rl-desc" style={{ marginTop: 12 }}>The same total is {fmt(savingsNominal)} in {selected.year} dollars, or {fmt(savingsToday)} in today's dollars.</p>
                 </div>
                 <div className="rl-panel rl-block">
-                  <ResponsiveContainer width="100%" height={260}>
+                  <h3 className="rl-tagline">RRSP and TFSA savings</h3>
+                  {savingsData.some((d) => d["RRSP / RRIF"] + d.TFSA > 0) ? (
+                  <ResponsiveContainer width="100%" height={300}>
                     <LineChart data={savingsData} margin={{ left: -10, right: 10 }}>
                       <CartesianGrid stroke="#e6eaf2" vertical={false} />
                       <XAxis dataKey="year" tick={{ fontSize: 12, fill: "#566179" }} minTickGap={28} />
@@ -1010,6 +961,44 @@ export default function RetirementLedger() {
                       <Line type="monotone" dataKey="TFSA" stroke="#12a05c" dot={false} strokeWidth={3} isAnimationActive={false} />
                     </LineChart>
                   </ResponsiveContainer>
+                  ) : (
+                    <div className="rl-empty"><p>No RRSP or TFSA savings entered yet.</p><button type="button" className="rl-btn-secondary" onClick={() => go("inputs")}>Add savings</button></div>
+                  )}
+                </div>
+              </div>
+              <div className="rl-two rl-row2">
+                <div className="rl-panel rl-block">
+                  <h3 className="rl-tagline">Balances at the end of {selected.year}</h3>
+                  <table className="rl-table">
+                    <thead><tr><th></th><th>{s1.name}</th><th>{s2.name}</th><th>Both</th></tr></thead>
+                    <tbody>
+                      <tr><td>RRSP / RRIF</td><td>{fmt(selected.s1.balances.rrsp)}</td><td>{fmt(selected.s2.balances.rrsp)}</td><td>{fmt(selected.s1.balances.rrsp + selected.s2.balances.rrsp)}</td></tr>
+                      <tr><td>TFSA</td><td>{fmt(selected.s1.balances.tfsa)}</td><td>{fmt(selected.s2.balances.tfsa)}</td><td>{fmt(selected.s1.balances.tfsa + selected.s2.balances.tfsa)}</td></tr>
+                      <tr className="rl-total"><td>Total savings</td><td>{fmt(selected.s1.balances.rrsp + selected.s1.balances.tfsa)}</td><td>{fmt(selected.s2.balances.rrsp + selected.s2.balances.tfsa)}</td><td>{fmt(savingsNow)}</td></tr>
+                    </tbody>
+                  </table>
+                  <p className="rl-desc" style={{ marginTop: 12 }}>Total in {selected.year} dollars: {fmt(savingsNominal)}. In today's dollars: {fmt(savingsToday)}.</p>
+                </div>
+                <div className="rl-panel rl-block">
+                  <h3 className="rl-tagline">OAS and GIS in {selected.year}</h3>
+                  <table className="rl-table">
+                <thead><tr><th></th><th>{s1.name}</th><th>{s2.name}</th></tr></thead>
+                <tbody>
+                  <tr><td>OAS before any amount is taken back</td><td>{selected.s1.alive ? fmt(selected.s1.oasGross / 12) + "/mo" : "–"}</td><td>{selected.s2.alive ? fmt(selected.s2.oasGross / 12) + "/mo" : "–"}</td></tr>
+                  <tr><td>OAS taken back each month</td><td className={selected.s1.oasClawback > 1 ? "rl-flag" : ""}>{selected.s1.oasClawback > 1 ? fmt(selected.s1.oasClawback / 12) + "/mo" : "–"}</td><td className={selected.s2.oasClawback > 1 ? "rl-flag" : ""}>{selected.s2.oasClawback > 1 ? fmt(selected.s2.oasClawback / 12) + "/mo" : "–"}</td></tr>
+                  <tr><td>OAS taken back over the year</td><td>{selected.s1.oasClawback > 1 ? fmt(selected.s1.oasClawback) + "/yr" : "–"}</td><td>{selected.s2.oasClawback > 1 ? fmt(selected.s2.oasClawback) + "/yr" : "–"}</td></tr>
+                  <tr><td>OAS you receive</td><td>{selected.s1.alive ? fmt(selected.s1.oasNet / 12) + "/mo" : "–"}</td><td>{selected.s2.alive ? fmt(selected.s2.oasNet / 12) + "/mo" : "–"}</td></tr>
+                  <tr className="rl-total"><td>GIS (tax-free)</td><td>{selected.s1.gis > 1 ? fmt(selected.s1.gis / 12) + "/mo" : "$0"}</td><td>{selected.s2.gis > 1 ? fmt(selected.s2.gis / 12) + "/mo" : "$0"}</td></tr>
+                </tbody>
+              </table>
+                  <Info label="About OAS and GIS">
+                    <p>If income is high, some OAS is taken back. GIS is tax-free money for low-income seniors, based on your combined income.</p>
+                    <p className="rl-desc" style={{ marginTop: 16 }}>
+                {selected.gisMode === "none" ? "Neither of you has started OAS yet this year, so there is no GIS." : <>Income counted for GIS: <strong>{fmt(selected.combinedIncomeExclOAS)}</strong>. GIS stops at about <strong>{fmt(selected.gisIdx * (selected.gisMode === "both" ? (GIS_COUPLE_BOTH_OAS_MAX_MONTHLY_EACH * 24) / GIS_REDUCTION_RATE : (GIS_COUPLE_ONE_NO_OAS_MAX_MONTHLY * 12) / 0.25))}</strong> this year.</>}
+              </p>
+              
+                    <p>Real OAS recovery uses the previous year’s income (July to June). This app shows it in the same year.</p>
+                  </Info>
                 </div>
               </div>
             </div>
@@ -1017,7 +1006,7 @@ export default function RetirementLedger() {
 
           <section className="rl-tile light">
             <div className="rl-tile-inner">
-              <h2 className="rl-display-md center-text">Each of you in {selected.year}</h2>
+              <h2 className="rl-display-md">Each of you in {selected.year}</h2>
               <div className="rl-two">
                 {[[s1, selected.s1], [s2, selected.s2]].map(([inp, sd], i) => (
                   <div className="rl-panel rl-block" key={i}>
@@ -1045,19 +1034,51 @@ export default function RetirementLedger() {
               </div>
             </div>
           </section>
+          <section className="rl-tile light">
+            <div className="rl-tile-inner">
+              <div className="rl-panel rl-block">
+              {household.spendingTarget > 0 && (() => {
+                const row = rows.find((x) => x.s1.age >= s1.retireAge && x.s2.age >= s2.retireAge);
+                if (!row) return null;
+                const have = row.householdNetMonthly / Math.pow(1 + household.inflationRate / 100, row.y);
+                const gap = household.spendingTarget - have;
+                return <div className="rl-callout" style={{ margin: "0 0 32px" }}>Once you are both retired ({row.year}), take-home is about <strong>{fmt(have)}/mo</strong> in today's dollars. {gap > 0 ? <>That is <strong>{fmt(gap)}/mo short</strong> of what you want to spend.</> : "That covers what you want to spend."}</div>;
+              })()}
+              {[s1, s2].some((x) => (x.rrspBalance > 0 || x.rrspMonthlyContribution > 0) && !(x.rrspDesiredMonthly > 0) && !(x.rrspTargetMonthly > 0)) && (() => {
+                const alt = dollars(runProjection(household, { ...s1, rrifInstead: true }, { ...s2, rrifInstead: true }));
+                const cost = (l) => sumBy(l, (x) => x.householdTax + x.householdClawback);
+                const end = alt[alt.length - 1];
+                return <div className="rl-callout" style={{ margin: "0 0 32px" }}>Emptying the RRSP by 71: <strong>{fmt(cost(view))}</strong> lifetime tax and OAS taken back. RRIF minimums: <strong>{fmt(cost(alt))}</strong>, leaving {fmt(end.s1.balances.rrsp + end.s2.balances.rrsp)} unspent (not yet taxed).</div>;
+              })()}
+              <h2 className="rl-display-md">Money you save</h2>
+                            <table className="rl-table">
+                <thead><tr><th></th><th>{selected.year}</th><th>Whole plan</th></tr></thead>
+                <tbody>
+                  <tr><td>Less income tax because of pension splitting</td><td>{fmt(selected.splitTaxSaved)}</td><td>{fmt(planSplitTax)}</td></tr>
+                  <tr><td>OAS you keep because of pension splitting</td><td>{fmt(selected.splitOasKept)}</td><td>{fmt(planOasKept)}</td></tr>
+                  <tr><td>Senior tax credits (age and pension), applied for you</td><td>{fmt(selected.seniorCreditSaved)}</td><td>{fmt(planCredits)}</td></tr>
+                  <tr className="rl-total"><td>Total money saved</td><td>{fmt(savedThisYear)}</td><td>{fmt(savedPlan)}</td></tr>
+                  <tr><td>Extra money from the government (GIS top-up)</td><td>{fmt(selected.householdGis)}</td><td>{fmt(planGis)}</td></tr>
+                </tbody>
+              </table>
+              {!household.splittingEnabled && potentialPlan > 500 && (
+                <div className="rl-callout">Pension splitting is switched off. Turning it on could save you about <strong>{fmt(potentialPlan)}</strong> over your plan.</div>
+              )}
+              {household.splittingEnabled && household.splitMode === "manual" && savedSplitPlan < potentialPlan - 500 && (
+                <div className="rl-callout">You chose the split yourself. Letting the app pick the best split each year could save about <strong>{fmt(potentialPlan - savedSplitPlan)}</strong> more.</div>
+              )}
+              </div>
+            </div>
+          </section>
+
         </>
       )}
 
       {page === "summary" && (
         <details className="rl-more"><summary>Year by year</summary>
-          <section className="rl-tile light">
-            <div className="rl-tile-inner center">
-              <h1 className="rl-display">Year by year</h1>
-              <p className="rl-lead">Every year of your plan. Amounts are for the whole year unless marked monthly. Tap a row to pick that year.</p>
-            </div>
-          </section>
           <section className="rl-tile parch">
             <div className="rl-tile-inner">
+              <p className="rl-desc">Yearly amounts unless marked. Tap a row to select that year.</p>
               <div className="rl-panel rl-block">
                 <div className="rl-scroll">
                   <table className="rl-table">
@@ -1081,51 +1102,25 @@ export default function RetirementLedger() {
               </div>
             </div>
           </section>
-          <section className="rl-tile light">
-            <div className="rl-tile-inner narrow">
-              <h2 className="rl-display-md">OAS and GIS in {selected.year}</h2>
-              {yearPicker()}
-              <p className="rl-lead">OAS is a monthly pension for nearly everyone 65 and over. It is taxable. If one person's income is high, the government takes back part of it. This is called the OAS recovery tax. GIS is extra tax-free money for people on OAS with low income. It looks at both of your incomes together and does not count OAS itself.</p>
-              <table className="rl-table">
-                <thead><tr><th></th><th>{s1.name}</th><th>{s2.name}</th></tr></thead>
-                <tbody>
-                  <tr><td>OAS before any amount is taken back</td><td>{selected.s1.alive ? fmt(selected.s1.oasGross / 12) + "/mo" : "–"}</td><td>{selected.s2.alive ? fmt(selected.s2.oasGross / 12) + "/mo" : "–"}</td></tr>
-                  <tr><td>OAS taken back each month</td><td className={selected.s1.oasClawback > 1 ? "rl-flag" : ""}>{selected.s1.oasClawback > 1 ? fmt(selected.s1.oasClawback / 12) + "/mo" : "–"}</td><td className={selected.s2.oasClawback > 1 ? "rl-flag" : ""}>{selected.s2.oasClawback > 1 ? fmt(selected.s2.oasClawback / 12) + "/mo" : "–"}</td></tr>
-                  <tr><td>OAS taken back over the year</td><td>{selected.s1.oasClawback > 1 ? fmt(selected.s1.oasClawback) + "/yr" : "–"}</td><td>{selected.s2.oasClawback > 1 ? fmt(selected.s2.oasClawback) + "/yr" : "–"}</td></tr>
-                  <tr><td>OAS you receive</td><td>{selected.s1.alive ? fmt(selected.s1.oasNet / 12) + "/mo" : "–"}</td><td>{selected.s2.alive ? fmt(selected.s2.oasNet / 12) + "/mo" : "–"}</td></tr>
-                  <tr className="rl-total"><td>GIS (tax-free)</td><td>{selected.s1.gis > 1 ? fmt(selected.s1.gis / 12) + "/mo" : "$0"}</td><td>{selected.s2.gis > 1 ? fmt(selected.s2.gis / 12) + "/mo" : "$0"}</td></tr>
-                </tbody>
-              </table>
-              <p className="rl-desc" style={{ marginTop: 16 }}>
-                {selected.gisMode === "none" ? "Neither of you has started OAS yet this year, so there is no GIS." : <>Income counted for GIS: <strong>{fmt(selected.combinedIncomeExclOAS)}</strong>. GIS stops at about <strong>{fmt(selected.gisIdx * (selected.gisMode === "both" ? (GIS_COUPLE_BOTH_OAS_MAX_MONTHLY_EACH * 24) / GIS_REDUCTION_RATE : (GIS_COUPLE_ONE_NO_OAS_MAX_MONTHLY * 12) / 0.25))}</strong> this year.</>}
-              </p>
-              <p className="rl-desc">In real life the OAS recovery tax is based on your income from the year before. It is taken out of your monthly OAS payments from July to the following June. This app shows it in the same year as the income, to keep things simple.</p>
-            </div>
-          </section>
         </details>
       )}
 
       {page === "summary" && (
         <details className="rl-more"><summary>Tax strategy</summary>
-          <section className="rl-tile dark">
-            <div className="rl-tile-inner center">
-              <h1 className="rl-display on-dark">Tax strategy</h1>
-              <p className="rl-lead on-dark">With the choices you made, you could save about</p>
-              <div className="rl-hero-number sky">{fmt(savedPlan)}</div>
-              <p className="rl-lead on-dark">over your whole plan, from pension splitting and senior tax credits.</p>
+          <section className="rl-tile light">
+            <div className="rl-tile-inner">
+              <p className="rl-desc">Possible savings over your plan: <strong>{fmt(savedPlan)}</strong></p>
             </div>
           </section>
           <section className="rl-tile parch">
             <div className="rl-tile-inner">
-              <p className="rl-lead center-text" style={{ marginBottom: 32 }}>Simple ideas based on your numbers. <strong>Good news</strong> means you are doing well. <strong>Worth a look</strong> means there may be a better choice. <strong>Watch this</strong> means something could cost you money.</p>
               <div className="rl-cards">
                 {strategies.map((t, i) => (
                   <div className={`rl-card tone-${t.tone}`} key={i}>
                     <div className={`rl-card-tag tone-${t.tone}`}>{t.tone === "good" ? "Good news" : t.tone === "heads" ? "Watch this" : "Worth a look"}</div>
                     <h2 className="rl-card-title">{t.title}</h2>
-                    <p className="rl-card-simple">{t.simple}</p>
                     <p className="rl-card-numbers">{t.numbers}</p>
-                    <ul className="rl-card-todo">{t.todo.map((x, k) => <li key={k}>{x}</li>)}</ul>
+                    <Info label="Why and what to do"><p>{t.simple}</p><ul className="rl-card-todo">{t.todo.map((x, k) => <li key={k}>{x}</li>)}</ul></Info>
                   </div>
                 ))}
               </div>
@@ -1367,4 +1362,55 @@ input[type=range] { accent-color: #1d5fd0; }
 .rl-acc-head { flex-wrap: wrap; row-gap: 2px; }
 .rl-acc-head .rl-chev:last-child { order: 2; }
 .rl-acc-title { order: 1; }
+/* quiet SaaS look */
+.rl-root { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; background: #f7f8fa; }
+.rl-root strong, .rl-nav-link, .rl-nav-reset, .rl-field-label, .rl-field-input input, .rl-toggle-label, .rl-mode-btn, .rl-table td, .rl-split, .rl-flag, .rl-year-label, .rl-year-val { font-weight: 500; }
+.rl-table td:first-child { font-weight: 400; }
+.rl-brand { font-size: 16px; }
+.rl-subnav { background: #fff; border-bottom-color: var(--hair2); }
+.rl-tile, .rl-more .rl-tile { padding: 12px 0; }
+.rl-tile.parch, .rl-tile.light, .rl-tile.dark { background: transparent; color: var(--body); }
+.rl-display-md, .rl-tagline, .rl-card-title, .rl-more > summary, .rl-acc-1 > .rl-acc-head .rl-acc-title { font-size: 16px; font-weight: 600; }
+.rl-acc-2 > .rl-acc-head .rl-acc-title { font-size: 14px; font-weight: 500; }
+.rl-acc-1 > .rl-acc-head, .rl-table tr.rl-total td { background: #f7f8fa; }
+.rl-lead { font-size: 14px; margin-bottom: 12px; }
+.rl-lead.on-dark, .rl-hero-label, .rl-tile.dark .rl-year-val, .rl-tile.dark .rl-year-label { color: var(--muted); font-weight: 400; }
+.rl-hero-label { font-size: 13px; }
+.rl-hero-number, .rl-hero-number.sky { font-size: 40px; color: var(--ink); margin: 2px 0; }
+.rl-hero-unit { font-size: 16px; color: var(--muted); }
+.rl-mini { background: #fff; border: 1px solid var(--hair2); padding: 12px 14px; }
+.rl-mini-label, .rl-mini-sub { color: var(--muted); font-size: 12px; }
+.rl-mini-value, .rl-mini-value.sky { color: var(--ink); font-size: 20px; font-weight: 600; }
+.rl-minis { margin-top: 12px; max-width: none; }
+.rl-panel, .rl-card { border-radius: 10px; border-color: var(--hair); box-shadow: 0 1px 2px rgba(16,24,40,.05); }
+.rl-two { gap: 16px; margin-top: 16px; }
+.rl-row2 { align-items: stretch; }
+.rl-two > * { min-width: 0; }
+.rl-row2 .rl-block { overflow-x: auto; }
+.rl-note, .rl-callout, .rl-card-numbers { background: #f7f8fa; border: 1px solid var(--hair); font-size: 13px; }
+.rl-toggle-desc { font-size: 13px; }
+.rl-info { font-size: 13px; color: var(--muted); margin-top: 8px; }
+.rl-info > summary { cursor: pointer; color: var(--link); }
+.rl-tile.dark input[type=range] { accent-color: #1d5fd0; }
+/* blue accents */
+.rl-root { background: #f4f7fd; }
+.rl-nav { border-top: 3px solid var(--brand); }
+.rl-subnav { background: var(--pale); border-bottom-color: var(--tint200); }
+.rl-tile.dark .rl-tile-inner { max-width: 1200px; margin: 0 auto; padding: 0; }
+.rl-tile.dark { padding: 16px 20px 0; }
+.rl-tile.dark .rl-tile-inner { background: linear-gradient(135deg, var(--navy), var(--brand)); border-radius: 14px; padding: 20px; color: #fff; }
+.rl-tile.dark .rl-year-val, .rl-tile.dark .rl-year-label, .rl-tile.dark .rl-hero-label, .rl-tile.dark .rl-lead.on-dark { color: #dbe7ff; }
+.rl-tile.dark .rl-hero-number, .rl-tile.dark .rl-hero-unit { color: #fff; }
+.rl-tile.dark input[type=range], .rl-tile.dark .rl-today input { accent-color: #a9c7ff; }
+.rl-tile.dark button:focus-visible, .rl-tile.dark input:focus-visible { outline-color: #fff; }
+.rl-mini { border-color: transparent; }
+.rl-panel { border-color: var(--tint200); }
+.rl-block > .rl-tagline, .rl-display-md { color: var(--deep); }
+.rl-table th { color: var(--deep); background: var(--tint100); }
+.rl-table tr.rl-total td { background: var(--pale); color: var(--navy); }
+.rl-empty { min-height: 260px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--muted); }
+.rl-more { border: 1px solid var(--tint200); border-radius: 10px; background: #fff; max-width: 1200px; margin: 12px auto; }
+.rl-more > summary { color: var(--deep); padding: 14px 20px; }
+@media (max-width: 1240px) { .rl-more { margin-left: 20px; margin-right: 20px; } }
+@media (max-width: 760px) { .rl-tile.dark { padding: 12px 12px 0; } .rl-more { margin-left: 12px; margin-right: 12px; } }
 `;
